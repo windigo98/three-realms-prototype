@@ -15,10 +15,11 @@ namespace ThreeRealms
         public float MaxPitch = 55f;
         public float Yaw;
         public float Pitch = 12f;
-        public float FollowLag = 8f;
+        public float FollowLag = 20f;
         public float TargetBias = 0.28f;
 
         Vector3 _pos;
+        Vector3 _nudge;
 
         public Transform Pivot { get; private set; }
 
@@ -46,13 +47,14 @@ namespace ThreeRealms
             }
 
             Quaternion rot = Quaternion.Euler(Pitch, Yaw, 0f);
-            Vector3 desired = focus + rot * new Vector3(0f, Height * 0.15f, -Distance);
+            Vector3 desired = focus + rot * new Vector3(0f, Height * 0.15f, -Distance) + _nudge;
             if (Physics.SphereCast(focus, 0.25f, (desired - focus).normalized, out var hit, Distance, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (hit.distance > 0.6f)
                     desired = focus + (desired - focus).normalized * (hit.distance - 0.3f);
             }
 
+            _nudge = Vector3.Lerp(_nudge, Vector3.zero, 1f - Mathf.Exp(-14f * Time.deltaTime));
             _pos = Vector3.Lerp(_pos, desired, 1f - Mathf.Exp(-FollowLag * Time.deltaTime));
             transform.position = _pos;
             transform.LookAt(focus, Vector3.up);
@@ -64,9 +66,15 @@ namespace ThreeRealms
         }
 
         /// <summary>Warp the follow point to the subject so a respawn does not lerp from the void.</summary>
+        public void Nudge(Vector3 worldDelta)
+        {
+            _nudge += worldDelta;
+        }
+
         public void SnapToSubject()
         {
             if (Subject == null) return;
+            _nudge = Vector3.zero;
             Vector3 focus = Subject.position + Vector3.up * 1.4f;
             Quaternion rot = Quaternion.Euler(Pitch, Yaw, 0f);
             _pos = focus + rot * new Vector3(0f, Height * 0.15f, -Distance);

@@ -39,7 +39,7 @@ namespace ThreeRealms
 
         public float StableSeconds = 0.3f;
         public float KillPlaneY = -10f;
-        public float Bound = 42f;
+        public float Bound = 62f;
         public float EdgeInset = 1.15f;
         public float RecoverLock = 0.2f;
         public float FlashDuration = 0.45f;

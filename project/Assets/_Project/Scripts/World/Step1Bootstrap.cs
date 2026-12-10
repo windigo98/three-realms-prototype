@@ -49,11 +49,14 @@ namespace ThreeRealms
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(0.55f, 0.58f, 0.62f);
-            RenderSettings.fogStartDistance = 40f;
-            RenderSettings.fogEndDistance = 110f;
+            RenderSettings.fogStartDistance = 50f;
+            RenderSettings.fogEndDistance = 160f;
 
             var frame = GuardianFactory.Build(new Vector3(0f, 0.6f, -6f), root);
-            var dummy = BuildDummy(new Vector3(0f, 0f, 6f), root);
+            var dummy = BuildDummy(new Vector3(0f, 0f, 8f), root);
+            var walkerA = GreyboxEnemies.BuildWalker(new Vector3(-8f, 0f, 5f), root, frame.transform, "walker-0");
+            var walkerB = GreyboxEnemies.BuildWalker(new Vector3(10f, 0f, 6f), root, frame.transform, "walker-1");
+            var pylon = GreyboxEnemies.BuildPylon(new Vector3(-4f, 0f, 22f), root, frame.transform, "pylon-0");
 
             var camGo = UnityEngine.Camera.main != null
                 ? UnityEngine.Camera.main.gameObject
@@ -61,7 +64,7 @@ namespace ThreeRealms
             camGo.tag = "MainCamera";
             var cam = camGo.GetComponent<UnityEngine.Camera>();
             cam.nearClipPlane = 0.15f;
-            cam.farClipPlane = 180f;
+            cam.farClipPlane = 260f;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.52f, 0.58f, 0.66f);
             cam.allowHDR = false;
@@ -101,8 +104,22 @@ namespace ThreeRealms
             dir.Input = frame.GetComponent<FrameInput>();
             dir.Hud = hud;
             dir.Recovery = recovery;
+            dir.Vitals = frame.GetComponent<FrameVitals>();
+            dir.CameraRig = follow;
+            dir.SpawnPosition = frame.transform.position;
+
+            var combo = frame.GetComponent<ComboAttack>();
+            if (combo != null)
+            {
+                combo.CameraRig = follow;
+                combo.Profile = WeaponProfile.LoadPlaceholder();
+                combo.ResolveProfile();
+            }
 
             _ = dummy;
+            _ = walkerA;
+            _ = walkerB;
+            _ = pylon;
         }
 
         static GameObject BuildDummy(Vector3 pos, Transform parent)

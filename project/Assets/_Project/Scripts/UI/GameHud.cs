@@ -21,6 +21,7 @@ namespace ThreeRealms
         int _fpsFrames;
         int _stickFinger = -1;
         int _lookFinger = -1;
+        float _lastStickTap = -10f;
         Vector2 _stickCenter;
         Vector2 _stickValue;
         Vector2 _lookLast;
@@ -139,6 +140,17 @@ namespace ThreeRealms
             }
         }
 
+        Rect SprintRect(float s)
+        {
+            float bw = 70f * s, bh = 70f * s;
+            return new Rect(210f * s, Screen.height - 16f * s - bh, bw, bh);
+        }
+
+        bool InSprintButton(Vector2 screen, float s)
+        {
+            return SprintRect(s).Contains(ToGui(screen));
+        }
+
         void HandleTouch(float s)
         {
             if (Input == null) return;
@@ -155,6 +167,13 @@ namespace ThreeRealms
                     var began = t.press.wasPressedThisFrame;
                     var ended = t.press.wasReleasedThisFrame;
                     usedPointer = true;
+                    if (InSprintButton(pos, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        Input.UiSprint = true;
+                        usedPointer = true;
+                        continue;
+                    }
                     if (InActionZone(pos, s) || id == _stickFinger || id == _lookFinger)
                         Input.UiPointerConsumed = true;
                     RoutePointer(id, pos, began, phasePressed, ended, s);
@@ -170,7 +189,13 @@ namespace ThreeRealms
                 bool ended = mouse.leftButton.wasReleasedThisFrame;
                 if (down || began || ended)
                 {
-                    if (InActionButtons(pos, s, out var hitBtn, out var dodgeBtn, out var jumpBtn))
+                    if (InSprintButton(pos, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        Input.UiSprint = true;
+                        usedPointer = true;
+                    }
+                    else if (InActionButtons(pos, s, out var hitBtn, out var dodgeBtn, out var jumpBtn))
                     {
                         Input.UiPointerConsumed = true;
                         if (began) PressAction(hitBtn, dodgeBtn, jumpBtn);
@@ -209,6 +234,11 @@ namespace ThreeRealms
         {
             // Action buttons first so look-drag / stick never steal HIT/DODGE/JUMP,
             // including a second finger while the stick is held.
+            if (InSprintButton(pos, s))
+            {
+                if (Input != null) { Input.UiSprint = true; Input.UiPointerConsumed = true; }
+                return;
+            }
             if (InActionButtons(pos, s, out var hitBtn, out var dodgeBtn, out var jumpBtn))
             {
                 if (began) PressAction(hitBtn, dodgeBtn, jumpBtn);
@@ -221,6 +251,9 @@ namespace ThreeRealms
             {
                 if (pos.x < Screen.width * 0.45f && pos.y < Screen.height * 0.6f && _stickFinger < 0)
                 {
+                    if (Time.unscaledTime - _lastStickTap < 0.32f && Input != null)
+                        Input.UiSprintLatch = true;
+                    _lastStickTap = Time.unscaledTime;
                     _stickFinger = id;
                     _stickCenter = pos;
                     _stickValue = Vector2.zero;
@@ -285,6 +318,8 @@ namespace ThreeRealms
             GUI.Box(hit, "HIT", style);
             GUI.Box(dodge, "DODGE", style);
             GUI.Box(jump, "JUMP", style);
+            var sprintStyle = new GUIStyle(style) { fontSize = Mathf.RoundToInt(14 * s) };
+            GUI.Box(SprintRect(s), "SPRINT", sprintStyle);
         }
 
         void DrawPopups(float s)

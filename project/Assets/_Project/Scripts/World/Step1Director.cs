@@ -14,10 +14,40 @@ namespace ThreeRealms
         public FrameInput Input;
         public GameHud Hud;
         public FallRecovery Recovery;
+        public FrameVitals Vitals;
+        public FollowCamera CameraRig;
+        public Vector3 SpawnPosition = new Vector3(0f, 0.6f, -6f);
+
+        void OnEnable()
+        {
+            if (Vitals == null && Motor != null) Vitals = Motor.GetComponent<FrameVitals>();
+            if (Vitals != null) Vitals.Died += OnPlayerDied;
+        }
+
+        void OnDisable()
+        {
+            if (Vitals != null) Vitals.Died -= OnPlayerDied;
+        }
+
+        // Placeholder for Chief: full death/Scuff/kit rules are not designed yet.
+        void OnPlayerDied()
+        {
+            Debug.Log("[Step1] player death respawn at spawn (placeholder for Chief)");
+            if (Combo != null) Combo.Cancel();
+            if (Dodge != null) Dodge.Cancel();
+            if (Motor != null) Motor.Teleport(SpawnPosition);
+            if (CameraRig != null) CameraRig.SnapToSubject();
+            if (Vitals != null) Vitals.RespawnFull();
+        }
 
         void Update()
         {
             if (Input == null) return;
+            if (Vitals != null && Vitals.IsDead)
+            {
+                TryPointerLock();
+                return;
+            }
 
             if (Input.ToggleDebugPressed && Hud != null)
                 Hud.ShowDebug = !Hud.ShowDebug;
@@ -27,6 +57,9 @@ namespace ThreeRealms
                 TryPointerLock();
                 return;
             }
+
+            if (Input.JumpPressed && Combo != null && Combo.IsAttacking && Combo.IsInRecovery)
+                Combo.Cancel();
 
             if (Input.DodgePressed && Dodge != null)
                 Dodge.TryDodge();
@@ -41,7 +74,7 @@ namespace ThreeRealms
                 if (Motor != null && !attacking)
                     Motor.Move(1f);
                 else if (Motor != null && attacking)
-                    Motor.Move(0.35f);
+                    Motor.Move(0.55f);
             }
 
             if (attacking && Targeting != null && Motor != null)

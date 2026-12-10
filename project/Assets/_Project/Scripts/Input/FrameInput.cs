@@ -19,6 +19,7 @@ namespace ThreeRealms
         public bool CycleTargetPressed;
         public bool ToggleDebugPressed;
         public bool PointerLocked;
+        public bool Sprint;
 
         [HideInInspector] public Vector2 UiMove;
         [HideInInspector] public Vector2 UiLook;
@@ -26,12 +27,17 @@ namespace ThreeRealms
         [HideInInspector] public bool UiAttack;
         [HideInInspector] public bool UiJump;
         [HideInInspector] public bool UiCycleTarget;
+        [HideInInspector] public bool UiSprint;
+        [HideInInspector] public bool UiSprintLatch;
         /// <summary>Set by GameHud when a pointer is on the stick, look area, or action buttons.</summary>
         [HideInInspector] public bool UiPointerConsumed;
 
         public float LookSensitivity = 1.4f;
         public float GamepadLookSensitivity = 90f;
-        public float TouchLookSensitivity = 0.18f;
+        public float TouchLookSensitivity = 0.30f;
+
+        bool _sprintLatch;
+        float _lastForwardTap = -10f;
 
         bool _dodgeHeld;
         bool _attackHeld;
@@ -69,8 +75,13 @@ namespace ThreeRealms
                 if (k.sqrMagnitude > 1f) k.Normalize();
                 if (k.sqrMagnitude > 0.01f) move = k;
 
-                dodge |= Edge(kb.leftShiftKey, kb.leftCtrlKey);
+                dodge |= Edge(kb.leftCtrlKey);
                 jump |= Edge(kb.spaceKey);
+                if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
+                {
+                    if (Time.unscaledTime - _lastForwardTap < 0.32f) _sprintLatch = true;
+                    _lastForwardTap = Time.unscaledTime;
+                }
                 attack |= Edge(kb.jKey);
                 cycle |= Edge(kb.tabKey);
                 debug |= Edge(kb.backquoteKey, kb.f1Key);
@@ -108,6 +119,15 @@ namespace ThreeRealms
                 debug |= Edge(pad.selectButton, pad.startButton);
             }
 
+            if (UiSprintLatch) _sprintLatch = true;
+            if (move.sqrMagnitude < 0.18f) _sprintLatch = false;
+
+            bool sprint = UiSprint || _sprintLatch;
+            var kbNow = Keyboard.current;
+            if (kbNow != null && kbNow.leftShiftKey.isPressed) sprint = true;
+            var padNow = Gamepad.current;
+            if (padNow != null && padNow.leftStickButton.isPressed) sprint = true;
+
             Move = Vector2.ClampMagnitude(move, 1f);
             Look = look;
             DodgePressed = dodge;
@@ -115,11 +135,14 @@ namespace ThreeRealms
             JumpPressed = jump;
             CycleTargetPressed = cycle;
             ToggleDebugPressed = debug;
+            Sprint = sprint && Move.sqrMagnitude > 0.16f;
 
             UiDodge = false;
             UiAttack = false;
             UiJump = false;
             UiCycleTarget = false;
+            UiSprint = false;
+            UiSprintLatch = false;
             UiLook = Vector2.zero;
             UiPointerConsumed = false;
         }

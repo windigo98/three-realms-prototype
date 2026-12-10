@@ -44,7 +44,9 @@ namespace ThreeRealms.Editor
             Directory.CreateDirectory("Assets/_Project/Scenes");
             Directory.CreateDirectory("Assets/_Project/Settings");
             Directory.CreateDirectory("Assets/_Project/Resources");
+            Directory.CreateDirectory("Assets/_Project/Resources/Weapons");
             EnsureGreyboxMaterial();
+            EnsureWeaponProfile();
             IncludeShaders(
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Simple Lit"
@@ -72,6 +74,24 @@ namespace ThreeRealms.Editor
             else if (existing.shader != shader)
             {
                 existing.shader = shader;
+                EditorUtility.SetDirty(existing);
+            }
+        }
+
+        static void EnsureWeaponProfile()
+        {
+            const string path = "Assets/_Project/Resources/Weapons/Placeholder.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<WeaponProfile>(path);
+            if (existing == null)
+            {
+                var so = ScriptableObject.CreateInstance<WeaponProfile>();
+                so.Stats = WeaponStats.Placeholder();
+                AssetDatabase.CreateAsset(so, path);
+                Debug.Log("[Step1] Created " + path + " reach=" + so.Stats.Reach);
+            }
+            else if (existing.Stats == null)
+            {
+                existing.Stats = WeaponStats.Placeholder();
                 EditorUtility.SetDirty(existing);
             }
         }

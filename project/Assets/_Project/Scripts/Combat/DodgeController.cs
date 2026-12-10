@@ -3,17 +3,17 @@ using UnityEngine;
 
 namespace ThreeRealms
 {
-    /// <summary>Short dash (0.5–0.8s) that costs 5 Pulse, grants i-frames, and can cancel a hit.</summary>
+    /// <summary>Short snappy dash (about 0.32s) that costs 5 Pulse, grants i-frames, and can cancel a hit.</summary>
     public class DodgeController : MonoBehaviour
     {
         public FrameInput Input;
         public FrameVitals Vitals;
         public CharacterController Controller;
         public Transform CameraPivot;
-        public float Duration = 0.65f;
+        public float Duration = 0.32f;
         public float PulseCost = 5f;
-        public float Distance = 6.5f;
-        public float Cooldown = 0.15f;
+        public float Distance = 4.2f;
+        public float Cooldown = 0.08f;
 
         public bool IsDodging { get; private set; }
         public bool Invulnerable => IsDodging;
@@ -41,6 +41,7 @@ namespace ThreeRealms
             _endTime = Time.time + Duration;
             _readyTime = _endTime + Cooldown;
             Dodged?.Invoke();
+            Debug.Log($"[Step1] dodge start dur={Duration:0.00} dist={Distance:0.00}");
             return true;
         }
 
@@ -57,6 +58,7 @@ namespace ThreeRealms
             if (remaining <= 0f)
             {
                 IsDodging = false;
+                Debug.Log("[Step1] dodge end");
                 return;
             }
             // Ease out so the dash feels snappy, not a long slide.

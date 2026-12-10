@@ -52,7 +52,7 @@ namespace ThreeRealms
                 new Color(0.70f, 0.74f, 0.82f), // RA
                 new Color(0.50f, 0.52f, 0.58f), // LL
                 new Color(0.50f, 0.52f, 0.58f), // RL
-                new Color(0.82f, 0.72f, 0.38f), // WM gold-ish
+                new Color(0.68f, 0.70f, 0.73f), // WM steel blade (length from WeaponProfile)
                 new Color(0.45f, 0.55f, 0.75f)  // SM blue
             };
             var partScale = new Vector3[]
@@ -81,6 +81,7 @@ namespace ThreeRealms
                 if (a.id == HardpointId.CO) typ = PrimitiveType.Cube;
                 var partGo = Prim(anchor.transform, typ, "Part_" + HardpointNames.Code(a.id),
                     Vector3.zero, partScale[i], Mat(partColors[i]));
+                if (a.id == HardpointId.WM) ApplyWeaponVisual(partGo);
                 DisableCollider(partGo);
                 var part = partGo.AddComponent<FramePart>();
                 part.Slot = a.id;
@@ -110,6 +111,20 @@ namespace ThreeRealms
 
             _ = layer;
             return root;
+        }
+
+        static void ApplyWeaponVisual(GameObject go)
+        {
+            float len = 3.25f;
+            float thick = 0.12f;
+            var profile = WeaponProfile.LoadPlaceholder();
+            if (profile != null && profile.Stats != null)
+            {
+                len = profile.Stats.VisualLength;
+                thick = profile.Stats.VisualThickness;
+            }
+            go.transform.localScale = new Vector3(thick, thick, len);
+            go.transform.localPosition = new Vector3(0f, 0f, len * 0.5f);
         }
 
         static GameObject Prim(Transform parent, PrimitiveType typ, string name, Vector3 localPos, Vector3 scale, Material mat)

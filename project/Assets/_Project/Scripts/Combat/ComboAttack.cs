@@ -1,32 +1,37 @@
-
 using UnityEngine;
 
 namespace ThreeRealms
 {
-    /// <summary>Three-hit basic combo with hit-stop. Can be cancelled into a dodge.</summary>
+    /// <summary>Three-hit basic combo driven by a WeaponProfile (reach, arc, timing, lunge).</summary>
     public class ComboAttack : MonoBehaviour
     {
         public FrameInput Input;
         public FrameVitals Vitals;
         public StickyTargeting Targeting;
         public DodgeController Dodge;
+        public FollowCamera CameraRig;
         public Transform Body;
-        public float Range = 3.6f;
-        public float ChainWindow = 0.55f;
-        public float FaceSpeed = 16f;
-        public float[] Damage = { 10f, 16f, 24f };
-        public float[] HitStop = { 0.04f, 0.06f, 0.09f };
-        public float[] Recover = { 0.28f, 0.32f, 0.42f };
+        public WeaponProfile Profile;
+        public float ChainWindow = 0.45f;
         public float ChargePerHit = 4f;
 
         public int PendingHit { get; private set; }
         public bool IsAttacking { get; private set; }
+        public bool IsInRecovery { get; private set; }
+        public bool IsInHitStop => Time.unscaledTime < _hitStopUntil;
+        public WeaponStats Stats => _stats;
 
+        WeaponStats _stats;
         float _windowUntil;
         float _busyUntil;
         float _hitStopUntil;
-        float _lastRecover = 0.3f;
+        float _hitAt;
+        float _lastRecover = 0.2f;
         int _nextHit;
+        bool _buffered;
+        bool _hitApplied;
+        Vector3 _lungeDir;
+        float _lungeLeft;
 
         Transform _swing;
         Quaternion _swingRest;
@@ -40,6 +45,7 @@ namespace ThreeRealms
             if (Dodge == null) Dodge = GetComponent<DodgeController>();
             if (Body == null) Body = transform;
             if (Dodge != null) Dodge.Dodged += Cancel;
+            ResolveProfile();
         }
 
         void OnDestroy()
@@ -47,20 +53,37 @@ namespace ThreeRealms
             if (Dodge != null) Dodge.Dodged -= Cancel;
         }
 
+        public void ResolveProfile()
+        {
+            if (Profile == null) Profile = WeaponProfile.LoadPlaceholder();
+            _stats = Profile != null && Profile.Stats != null ? Profile.Stats : WeaponStats.Placeholder();
+        }
+
         public void Cancel()
         {
             IsAttacking = false;
+            IsInRecovery = false;
+            _buffered = false;
+            _hitApplied = false;
+            _lungeLeft = 0f;
             _nextHit = 0;
             _windowUntil = 0f;
             _busyUntil = 0f;
             _hitStopUntil = 0f;
         }
 
-        public bool IsInHitStop => Time.unscaledTime < _hitStopUntil;
-
         public void Tick()
         {
+            if (_stats == null) ResolveProfile();
+
             if (Dodge != null && Dodge.IsDodging)
+            {
+                Cancel();
+                return;
+            }
+
+            // Recovery (and post-hit) can cancel into dodge or jump.
+            if (IsAttacking && Input != null && (Input.DodgePressed || Input.JumpPressed) && _hitApplied)
             {
                 Cancel();
                 return;
@@ -68,18 +91,50 @@ namespace ThreeRealms
 
             if (Time.unscaledTime < _hitStopUntil) return;
 
+            if (IsAttacking && !_hitApplied && Time.time >= _hitAt)
+                ApplyHit(PendingHit);
+
             if (IsAttacking && Time.time >= _busyUntil)
+            {
                 IsAttacking = false;
+                IsInRecovery = false;
+                if (_buffered)
+                {
+                    _buffered = false;
+                    int hit = _nextHit;
+                    if (hit < 0 || hit > 2) hit = 0;
+                    Begin(hit);
+                    return;
+                }
+            }
 
             if (Time.time > _windowUntil && !IsAttacking)
                 _nextHit = 0;
 
-            if (Input == null || !Input.AttackPressed) return;
-            if (IsAttacking) return;
+            TickLunge();
 
-            int hit = _nextHit;
-            if (hit < 0 || hit > 2) hit = 0;
-            Fire(hit);
+            if (Input == null) return;
+            if (Input.AttackPressed)
+            {
+                if (IsAttacking) _buffered = true;
+                else
+                {
+                    int hit = _nextHit;
+                    if (hit < 0 || hit > 2) hit = 0;
+                    Begin(hit);
+                }
+            }
+        }
+
+        void TickLunge()
+        {
+            if (_lungeLeft <= 0f) return;
+            float step = Mathf.Min(_lungeLeft, _stats.LungeDistance * Time.deltaTime / Mathf.Max(0.04f, _stats.Startup));
+            _lungeLeft -= step;
+            var motor = GetComponent<GuardianMotor>();
+            var delta = _lungeDir * step;
+            if (motor != null) motor.AddPlanarBurst(delta);
+            else transform.position += delta;
         }
 
         void LateUpdate()
@@ -88,15 +143,15 @@ namespace ThreeRealms
             if (_swing == null) return;
             if (IsAttacking)
             {
-                float rec = Mathf.Max(0.05f, _lastRecover);
+                float rec = Mathf.Max(0.05f, _lastRecover + _stats.Startup);
                 float t = Mathf.Clamp01(1f - (_busyUntil - Time.time) / rec);
-                float amp = PendingHit >= 2 ? 95f : 70f;
+                float amp = PendingHit >= 2 ? 100f : 75f;
                 float ang = Mathf.Sin(t * Mathf.PI) * amp;
-                _swing.localRotation = _swingRest * Quaternion.Euler(ang, ang * 0.25f, 0f);
+                _swing.localRotation = _swingRest * Quaternion.Euler(ang, ang * 0.2f, 0f);
             }
             else
             {
-                _swing.localRotation = Quaternion.Slerp(_swing.localRotation, _swingRest, 18f * Time.deltaTime);
+                _swing.localRotation = Quaternion.Slerp(_swing.localRotation, _swingRest, 22f * Time.deltaTime);
             }
         }
 
@@ -115,82 +170,88 @@ namespace ThreeRealms
             return t.childCount > 0 ? t.GetChild(0) : t;
         }
 
-        void Fire(int hit)
+        void Begin(int hit)
         {
             IsAttacking = true;
+            IsInRecovery = false;
             PendingHit = hit;
-            if (Targeting != null) Targeting.FaceTarget(Body, FaceSpeed * 4f);
+            _hitApplied = false;
+            _hitAt = Time.time + _stats.Startup;
+            _lastRecover = _stats.RecoverAt(hit);
+            _busyUntil = _hitAt + _lastRecover;
+            _windowUntil = _busyUntil + ChainWindow;
+            _nextHit = hit + 1;
+            if (_nextHit > 2) _nextHit = 0;
 
-            float dmg = (Damage != null && hit < Damage.Length) ? Damage[hit] : 10f;
-            float stop = (HitStop != null && hit < HitStop.Length) ? HitStop[hit] : 0.05f;
-            float rec = (Recover != null && hit < Recover.Length) ? Recover[hit] : 0.3f;
-            _lastRecover = rec;
-
-            var dummy = FindTargetDummy();
-            if (dummy != null)
+            var victim = FindVictim();
+            Vector3 face = victim != null ? victim.Aim.position - Body.position : Body.forward;
+            face.y = 0f;
+            if (face.sqrMagnitude > 0.01f)
             {
-                dummy.ApplyHit(dmg, Body != null ? Body.position : transform.position, hit);
+                Body.rotation = Quaternion.LookRotation(face.normalized, Vector3.up);
+                _lungeDir = face.normalized;
+            }
+            else _lungeDir = Flatten(Body.forward);
+            _lungeLeft = _stats.LungeDistance;
+            Debug.Log($"[Step1] combo start hit={hit} startup={_stats.Startup:0.00} reach={_stats.Reach:0.00}");
+        }
+
+        void ApplyHit(int hit)
+        {
+            _hitApplied = true;
+            IsInRecovery = true;
+            float dmg = _stats.DamageAt(hit);
+            float stop = _stats.HitStopAt(hit);
+            var victim = FindVictim();
+            if (victim != null && _stats.InReach(Body, victim.Aim.position, victim.BodyRadius))
+            {
+                victim.ApplyHit(dmg, Body.position, hit);
                 if (Vitals != null)
                 {
                     Vitals.AddCharge(ChargePerHit);
                     Vitals.NotifyCombat();
                 }
-                if (stop > 0f)
-                    _hitStopUntil = Time.unscaledTime + stop;
-                Debug.Log($"[Step1] hit dummy dmg={dmg} health={dummy.Health} charge={(Vitals != null ? Vitals.Charge : 0f)} combo={hit}");
+                if (stop > 0f) _hitStopUntil = Time.unscaledTime + stop;
+                if (CameraRig != null) CameraRig.Nudge(-Body.forward * 0.18f + Vector3.up * 0.04f);
+                Debug.Log($"[Step1] hit {victim.Label} dmg={dmg} health={victim.Health} charge={(Vitals != null ? Vitals.Charge : 0f)} combo={hit}");
             }
             else
             {
                 Debug.Log($"[Step1] swing miss combo={hit}");
             }
-
-            _busyUntil = Time.time + rec;
-            _windowUntil = Time.time + rec + ChainWindow;
-            _nextHit = hit + 1;
-            if (_nextHit > 2) _nextHit = 0;
         }
 
-        TrainingDummy FindTargetDummy()
+        CombatTarget FindVictim()
         {
-            TrainingDummy best = null;
-            float bestD = Range;
-
+            CombatTarget locked = null;
             if (Targeting != null && Targeting.Target != null)
             {
-                var locked = Targeting.Target.GetComponent<TrainingDummy>()
-                             ?? Targeting.Target.GetComponentInParent<TrainingDummy>();
-                if (locked != null)
-                {
-                    float d = Targeting.DistanceToTarget();
-                    if (d <= Range) return locked;
-                }
+                locked = Targeting.Target.GetComponent<CombatTarget>()
+                         ?? Targeting.Target.GetComponentInParent<CombatTarget>();
+                if (locked != null && locked.IsTargetable && _stats.InReach(Body, locked.Aim.position, locked.BodyRadius))
+                    return locked;
             }
 
-            foreach (var dummy in TrainingDummy.All)
+            CombatTarget best = null;
+            float bestScore = float.NegativeInfinity;
+            foreach (var t in CombatTarget.All)
             {
-                if (dummy == null) continue;
-                var a = transform.position; a.y = 0f;
-                var b = dummy.transform.position; b.y = 0f;
-                float dist = Vector3.Distance(a, b);
-                if (dist <= Range && dist < bestD)
-                {
-                    bestD = dist;
-                    best = dummy;
-                }
+                if (t == null || !t.IsTargetable) continue;
+                if (t.GetComponentInParent<GuardianMotor>() != null) continue;
+                if (!_stats.InReach(Body, t.Aim.position, t.BodyRadius)) continue;
+                float score = t.Priority * 100f - Horizontal(t.Aim);
+                if (score > bestScore) { bestScore = score; best = t; }
             }
-
-            if (best != null) return best;
-
-            // Collider backup once Capsule/Sphere/Box are kept in the player.
-            var origin = (Body != null ? Body.position : transform.position) + Vector3.up * 1.1f + transform.forward * 0.8f;
-            var cols = Physics.OverlapSphere(origin, Mathf.Max(1.2f, Range * 0.6f));
-            foreach (var col in cols)
-            {
-                if (col == null) continue;
-                var dummy = col.GetComponentInParent<TrainingDummy>();
-                if (dummy != null) return dummy;
-            }
-            return null;
+            return best;
         }
+
+        float Horizontal(Transform t)
+        {
+            var a = transform.position; a.y = 0f;
+            var b = t.position; b.y = 0f;
+            return Vector3.Distance(a, b);
+        }
+
+        static Vector3 Flatten(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 0.001f ? v.normalized : Vector3.forward; }
     }
 }

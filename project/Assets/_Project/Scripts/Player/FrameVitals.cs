@@ -1,9 +1,10 @@
 
+using System;
 using UnityEngine;
 
 namespace ThreeRealms
 {
-    /// <summary>Health, Pulse, and Charge. In step 1 only Pulse is spent (dodge).</summary>
+    /// <summary>Health, Pulse, and Charge. Player death is a simple spawn reset (placeholder for Chief).</summary>
     public class FrameVitals : MonoBehaviour
     {
         public float MaxHealth = 100f;
@@ -17,9 +18,16 @@ namespace ThreeRealms
         public float PulseRegenDelay = 1f;
         public float ChargeDrainPerSecond = 4f;
         public float OutOfCombatDelay = 3f;
+        /// <summary>No one-shots: a single hit cannot take more than this fraction of max Health.</summary>
+        public float MaxHitFraction = 0.2f;
 
         float _lastPulseSpend;
         float _lastCombat;
+        float _iFrameUntil;
+
+        public bool IsDead { get; private set; }
+        public event Action Died;
+        public event Action Revived;
 
         public float Health01 => MaxHealth <= 0 ? 0 : Mathf.Clamp01(Health / MaxHealth);
         public float Pulse01 => MaxPulse <= 0 ? 0 : Mathf.Clamp01(Pulse / MaxPulse);
@@ -28,7 +36,7 @@ namespace ThreeRealms
         public bool TrySpendPulse(float cost)
         {
             if (cost <= 0f) return true;
-            if (Pulse < cost) return false;
+            if (IsDead || Pulse < cost) return false;
             Pulse -= cost;
             _lastPulseSpend = Time.time;
             return true;
@@ -42,8 +50,36 @@ namespace ThreeRealms
 
         public void NotifyCombat() => _lastCombat = Time.time;
 
+        public void ApplyDamage(float damage, string source)
+        {
+            if (IsDead || Time.time < _iFrameUntil) return;
+            float cap = MaxHealth * MaxHitFraction;
+            float dmg = Mathf.Min(Mathf.Max(0f, damage), cap);
+            Health = Mathf.Max(0f, Health - dmg);
+            NotifyCombat();
+            Debug.Log($"[Step1] player hit dmg={dmg} health={Health} src={source}");
+            if (Health <= 0f)
+            {
+                IsDead = true;
+                Debug.Log("[Step1] player death");
+                Died?.Invoke();
+            }
+        }
+
+        /// <summary>Placeholder respawn for Chief: full health at the given pose, brief i-frames, no Scuff/kit rules yet.</summary>
+        public void RespawnFull()
+        {
+            Health = MaxHealth;
+            Pulse = MaxPulse;
+            IsDead = false;
+            _iFrameUntil = Time.time + 1.2f;
+            Revived?.Invoke();
+            Debug.Log("[Step1] player respawn");
+        }
+
         void Update()
         {
+            if (IsDead) return;
             if (Time.time - _lastPulseSpend >= PulseRegenDelay)
                 Pulse = Mathf.Min(MaxPulse, Pulse + PulseRegenPerSecond * Time.deltaTime);
 

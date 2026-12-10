@@ -3,18 +3,28 @@ using UnityEngine;
 
 namespace ThreeRealms
 {
-    /// <summary>Soft lock that stays on the current target until it leaves range or you cycle.</summary>
+    /// <summary>Soft lock. Prefers living enemies over the training dummy, then nearest.</summary>
     public class StickyTargeting : MonoBehaviour
     {
-        public float AcquireRange = 14f;
-        public float LoseRange = 20f;
+        public float AcquireRange = 18f;
+        public float LoseRange = 26f;
         public Transform Target { get; private set; }
 
         public void Tick(bool cycle)
         {
             if (cycle) Cycle();
-            else if (Target == null) AcquireNearest();
-            else if (HorizontalDistance(Target) > LoseRange) Target = AcquireNearest();
+            else
+            {
+                if (Target != null && !StillValid(Target, LoseRange)) Target = null;
+                var best = FindBest(AcquireRange);
+                if (Target == null) Target = best != null ? best.Aim : null;
+                else
+                {
+                    var cur = Target.GetComponent<CombatTarget>() ?? Target.GetComponentInParent<CombatTarget>();
+                    if (best != null && (cur == null || best.Priority > cur.Priority))
+                        Target = best.Aim;
+                }
+            }
         }
 
         public void FaceTarget(Transform body, float turnSpeed)
@@ -24,53 +34,64 @@ namespace ThreeRealms
             to.y = 0f;
             if (to.sqrMagnitude < 0.01f) return;
             var look = Quaternion.LookRotation(to, Vector3.up);
-            body.rotation = Quaternion.Slerp(body.rotation, look, turnSpeed * Time.deltaTime);
+            body.rotation = Quaternion.RotateTowards(body.rotation, look, 720f * turnSpeed / 16f * Time.deltaTime);
         }
 
         public float DistanceToTarget()
         {
             if (Target == null) return float.PositiveInfinity;
-            return HorizontalDistance(Target);
+            return Horizontal(Target);
         }
 
-        Transform AcquireNearest()
+        CombatTarget FindBest(float range)
         {
-            TrainingDummy best = null;
-            float bestD = AcquireRange;
-            foreach (var d in TrainingDummy.All)
+            CombatTarget best = null;
+            float bestScore = float.NegativeInfinity;
+            foreach (var t in CombatTarget.All)
             {
-                if (d == null) continue;
-                float dist = HorizontalDistance(d.transform);
-                if (dist < bestD) { bestD = dist; best = d; }
+                if (t == null || !t.IsTargetable) continue;
+                if (t.GetComponentInParent<GuardianMotor>() != null) continue;
+                float d = Horizontal(t.Aim);
+                if (d > range) continue;
+                float score = t.Priority * 1000f - d;
+                if (score > bestScore) { bestScore = score; best = t; }
             }
-            Target = best != null ? best.transform : null;
-            return Target;
+            return best;
         }
 
         void Cycle()
         {
-            var all = TrainingDummy.All;
-            if (all.Count == 0) { Target = null; return; }
+            var candidates = new System.Collections.Generic.List<CombatTarget>();
+            foreach (var t in CombatTarget.All)
+            {
+                if (t == null || !t.IsTargetable) continue;
+                if (t.GetComponentInParent<GuardianMotor>() != null) continue;
+                if (Horizontal(t.Aim) <= LoseRange) candidates.Add(t);
+            }
+            candidates.Sort((a, b) =>
+            {
+                int c = b.Priority.CompareTo(a.Priority);
+                return c != 0 ? c : Horizontal(a.Aim).CompareTo(Horizontal(b.Aim));
+            });
+            if (candidates.Count == 0) { Target = null; return; }
             int start = 0;
             if (Target != null)
             {
-                for (int i = 0; i < all.Count; i++)
-                    if (all[i] != null && all[i].transform == Target) { start = i + 1; break; }
+                for (int i = 0; i < candidates.Count; i++)
+                    if (candidates[i].Aim == Target || candidates[i].transform == Target) { start = (i + 1) % candidates.Count; break; }
             }
-            for (int n = 0; n < all.Count; n++)
-            {
-                var d = all[(start + n) % all.Count];
-                if (d == null) continue;
-                if (HorizontalDistance(d.transform) <= LoseRange)
-                {
-                    Target = d.transform;
-                    return;
-                }
-            }
-            Target = AcquireNearest();
+            Target = candidates[start].Aim;
         }
 
-        float HorizontalDistance(Transform t)
+        bool StillValid(Transform t, float range)
+        {
+            if (t == null) return false;
+            var c = t.GetComponent<CombatTarget>() ?? t.GetComponentInParent<CombatTarget>();
+            if (c != null && !c.IsTargetable) return false;
+            return Horizontal(t) <= range;
+        }
+
+        float Horizontal(Transform t)
         {
             var a = transform.position; a.y = 0f;
             var b = t.position; b.y = 0f;
