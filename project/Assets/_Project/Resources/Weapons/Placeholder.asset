@@ -16,19 +16,43 @@ MonoBehaviour:
     DisplayName: Placeholder Arm
     Reach: 3.25
     ArcDegrees: 100
-    Startup: 0.08
+    StartupPerHit:
+    - 0.09
+    - 0.09
+    - 0.12
+    Startup: 0.09
     Recover:
-    - 0.18
     - 0.2
-    - 0.24
+    - 0.22
+    - 0.34
     HitStop:
-    - 0.055
-    - 0.06
-    - 0.07
+    - 0.05
+    - 0.065
+    - 0.12
     Damage:
     - 10
     - 16
     - 24
+    Knockback:
+    - 1
+    - 1.5
+    - 3.4
+    Flinch:
+    - 0.16
+    - 0.22
+    - 0.42
+    Shake:
+    - 0.03
+    - 0.05
+    - 0.16
+    ShakeTime:
+    - 0.1
+    - 0.12
+    - 0.22
+    Lunge:
+    - 1.1
+    - 1.2
+    - 1.8
     LungeDistance: 1.4
     VisualLength: 3.25
     VisualThickness: 0.12

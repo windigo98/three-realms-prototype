@@ -41,7 +41,21 @@ namespace ThreeRealms
         public float RespawnDelay = 5.5f;
         public float PatrolRadius = 5f;
         public bool Mobile = true;
+        [Header("Telegraph (TERA-style ground marker; the marker is the real hit area)")]
+        public AttackShape Shape = AttackShape.Cone;
+        [Tooltip("Line width in meters (Shape = Line).")]
+        public float AttackWidth = 1.8f;
+        [Tooltip("Aim tracks the player until this fraction of the windup, then locks so a dodge can read it.")]
+        public float LockFraction = 0.55f;
+        public bool AllowRespawn = true;
+        public float HeadHeight = 2.6f;
+        [Tooltip("Stationary enemies only start a windup when the player is this close.")]
+        public float TriggerRange = 7.5f;
 
+        /// <summary>Set by the yard fight at win / fail so no enemy acts on a result screen.</summary>
+        public static bool Paused;
+
+        public Vector3 HomePosition => _spawnPos;
         public EnemyState State { get; private set; } = EnemyState.Idle;
         public bool HasToken { get; private set; }
 
@@ -58,7 +72,19 @@ namespace ThreeRealms
         float _vert;
         Renderer[] _renderers;
         Color[] _baseColors;
-        GameObject _marker;
+        TelegraphMarker _marker;
+        float _lockAt;
+        Vector3 _atkOrigin;
+        Vector3 _atkFwd = Vector3.forward;
+        Vector3 _knock;
+        float _flinchUntil;
+        float _freezeUntil;
+        float _flinchDur = 0.15f;
+        Transform[] _kids;
+        Vector3[] _kidPos;
+        Transform _windup;
+        Vector3 _windupRestPos;
+        Quaternion _windupRestRot;
         EnemyState _logged = (EnemyState)(-1);
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -73,11 +99,24 @@ namespace ThreeRealms
             _patrolA = _home + transform.right * PatrolRadius;
             _patrolB = _home - transform.right * PatrolRadius;
             CacheColors();
+            RecacheRig();
             if (Self != null)
             {
                 Self.Hit += OnHit;
                 Self.Died += OnDied;
             }
+        }
+
+        /// <summary>Re-read the child pose after a factory reshapes the model.</summary>
+        public void RecacheRig()
+        {
+            _windup = transform.Find("Arm") ?? transform.Find("Cap");
+            var kids = new System.Collections.Generic.List<Transform>();
+            foreach (Transform c in transform) if (c != _windup) kids.Add(c);
+            _kids = kids.ToArray();
+            _kidPos = new Vector3[_kids.Length];
+            for (int i = 0; i < _kids.Length; i++) _kidPos[i] = _kids[i].localPosition;
+            if (_windup != null) { _windupRestPos = _windup.localPosition; _windupRestRot = _windup.localRotation; }
         }
 
         void OnDestroy()
@@ -103,19 +142,76 @@ namespace ThreeRealms
 
         void Update()
         {
+            if (Paused)
+            {
+                if (_marker != null) DestroyMarker();
+                return;
+            }
             if (State == EnemyState.Dead)
             {
-                if (Time.time >= _respawnAt) Respawn();
+                if (AllowRespawn && Time.time >= _respawnAt) Respawn();
+                return;
+            }
+            // Local contact freeze: this enemy holds still (everyone else keeps moving). Timers slide forward.
+            if (Time.unscaledTime < _freezeUntil)
+            {
+                float dt = Time.deltaTime;
+                _stateEnd += dt; _cooldownUntil += dt; _lockAt += dt; _flinchUntil += dt;
+                AnimateFlinch();
                 return;
             }
 
             TickState();
             TickMove();
+            AnimatePose();
+            AnimateFlinch();
+        }
+
+        // Flinch: the body shudders away from the hit and settles. Greybox only.
+        void AnimateFlinch()
+        {
+            if (_kids == null) return;
+            bool on = Time.time < _flinchUntil;
+            float k = on ? (_flinchUntil - Time.time) / _flinchDur : 0f;
+            for (int i = 0; i < _kids.Length; i++)
+            {
+                if (_kids[i] == null) continue;
+                _kids[i].localPosition = on ? _kidPos[i] + Random.insideUnitSphere * (0.11f * k) : _kidPos[i];
+            }
+        }
+
+        void AnimatePose()
+        {
+            if (_windup == null) return;
+            bool pylon = Kind == EnemyKind.Pylon;
+            Vector3 pos = _windupRestPos;
+            Quaternion rot = _windupRestRot;
+            float rate = 14f;
+            if (State == EnemyState.Telegraph)
+            {
+                float p = Mathf.Clamp01(1f - (_stateEnd - Time.time) / Mathf.Max(0.05f, TelegraphDuration));
+                if (pylon) pos = _windupRestPos + Vector3.up * (0.9f * p);
+                else
+                {
+                    pos = _windupRestPos + Vector3.up * (0.55f * p);
+                    rot = _windupRestRot * Quaternion.Euler(-62f * p, 0f, 0f);
+                }
+                rate = 60f;
+            }
+            else if (State == EnemyState.Attack)
+            {
+                if (!pylon) rot = _windupRestRot * Quaternion.Euler(38f, 0f, 0f);
+                rate = 70f;
+            }
+            _windup.localPosition = Vector3.Lerp(_windup.localPosition, pos, 1f - Mathf.Exp(-rate * Time.deltaTime));
+            _windup.localRotation = Quaternion.Slerp(_windup.localRotation, rot, 1f - Mathf.Exp(-rate * Time.deltaTime));
         }
 
         void TickState()
         {
-            bool playerClose = PlayerInRange(NoticeRange);
+            bool playerClose = Mobile
+                ? PlayerInRange(NoticeRange)
+                : (PlayerInRange(TriggerRange) && Time.time >= _cooldownUntil);
             bool playerLost = !PlayerInRange(LoseRange);
 
             switch (State)
@@ -128,7 +224,12 @@ namespace ThreeRealms
 
                 case EnemyState.Notice:
                     if (Time.time >= _stateEnd)
-                        Enter(Mobile ? EnemyState.Approach : EnemyState.Telegraph);
+                    {
+                        if (Mobile) Enter(EnemyState.Approach);
+                        else if (!PlayerInRange(TriggerRange + 1.5f)) Enter(EnemyState.Idle);
+                        else if (AttackTokenBank.TryAcquire()) { HasToken = true; Enter(EnemyState.Telegraph); }
+                        else _stateEnd = Time.time + 0.2f;
+                    }
                     break;
 
                 case EnemyState.Approach:
@@ -182,7 +283,13 @@ namespace ThreeRealms
                     speed = WalkSpeed * 0.85f;
                     break;
                 case EnemyState.Telegraph:
-                    FacePlayer(TurnSpeedDeg * 1.2f);
+                    if (Time.time < _lockAt)
+                    {
+                        FacePlayer(TurnSpeedDeg * 1.2f);
+                        PlaceMarker();
+                    }
+                    if (_marker != null)
+                        _marker.SetProgress(1f - (_stateEnd - Time.time) / Mathf.Max(0.05f, TelegraphDuration));
                     break;
                 case EnemyState.Attack:
                     wish = Toward(PlayerPos());
@@ -204,6 +311,7 @@ namespace ThreeRealms
 
         void Enter(EnemyState next)
         {
+            if (next != EnemyState.Telegraph && next != EnemyState.Attack) DestroyMarker();
             if (State == EnemyState.Telegraph || State == EnemyState.Attack)
             {
                 if (next != EnemyState.Telegraph && next != EnemyState.Attack)
@@ -243,15 +351,18 @@ namespace ThreeRealms
                     break;
                 case EnemyState.Telegraph:
                     _stateEnd = Time.time + TelegraphDuration;
+                    _lockAt = Time.time + TelegraphDuration * LockFraction;
                     Flash(new Color(1f, 0.45f, 0.1f));
                     SpawnMarker();
-                    Log("telegraph");
+                    Log($"telegraph shape={Shape} reach={AttackReach:0.00} arc={AttackArc:0} width={AttackWidth:0.0} dur={TelegraphDuration:0.00} lock={TelegraphDuration * LockFraction:0.00}");
                     break;
                 case EnemyState.Attack:
                     _stateEnd = Time.time + AttackDuration;
                     Flash(new Color(0.95f, 0.2f, 0.15f));
+                    _atkOrigin = transform.position;
+                    _atkFwd = Flatten(transform.forward);
+                    if (_marker != null) _marker.SetImpact();
                     ResolveAttack();
-                    DestroyMarker();
                     _cooldownUntil = Time.time + AttackCooldown;
                     break;
                 case EnemyState.Recover:
@@ -285,36 +396,45 @@ namespace ThreeRealms
             if (Player == null) { Log("attack miss"); return; }
             var vitals = Player.GetComponent<FrameVitals>();
             var dodge = Player.GetComponent<DodgeController>();
+            var motor = Player.GetComponent<GuardianMotor>();
             bool evaded = dodge != null && dodge.Invulnerable;
-            bool inRange = InAttackArc(Player.position);
-            bool hit = !evaded && inRange && vitals != null && !vitals.IsDead;
+            bool jumped = motor != null && !motor.IsGrounded && Player.position.y - _atkOrigin.y > 0.9f;
+            bool inRange = TelegraphMarker.Contains(Shape, _atkOrigin, _atkFwd, AttackReach, AttackArc, AttackWidth, Player.position);
+            bool hit = !evaded && !jumped && inRange && vitals != null && !vitals.IsDead;
+            if (evaded && inRange && dodge != null) dodge.NotifyPerfect();
             if (hit)
             {
                 vitals.ApplyDamage(AttackDamage, Label);
                 Log($"attack hit dmg={AttackDamage} playerHealth={vitals.Health}");
             }
-            else Log(evaded ? "attack evaded" : "attack miss");
-        }
-
-        bool InAttackArc(Vector3 pos)
-        {
-            var a = transform.position; a.y = 0f;
-            var b = pos; b.y = 0f;
-            var to = b - a;
-            float d = to.magnitude;
-            if (d > AttackReach + 0.45f) return false;
-            if (Kind == EnemyKind.Pylon) return d <= AttackReach + 0.45f; // ground slam, full circle
-            if (d < 0.01f) return true;
-            return Vector3.Angle(Flatten(transform.forward), to) <= AttackArc * 0.5f;
+            else if (!inRange) Log("attack miss (outside marker)");
+            else Log(evaded ? "attack evaded (dodge)" : (jumped ? "attack evaded (jump)" : "attack miss"));
         }
 
         void OnHit(CombatTarget t, float dmg, int combo)
         {
             if (State == EnemyState.Dead) return;
-            _hitsSinceStagger++;
+            float kb = t.LastKnockback;
+            float flinch = t.LastFlinch;
+            bool heavy = flinch >= 0.3f;
+            bool committed = State == EnemyState.Telegraph || State == EnemyState.Attack;
+            _hitsSinceStagger += heavy ? 2 : 1;
             Flash(new Color(1f, 0.9f, 0.5f));
-            Log($"hurt dmg={dmg} health={t.Health} combo={combo}");
-            if (_hitsSinceStagger >= StaggerHits && State != EnemyState.Stagger)
+            DamagePopup.Spawn(transform.position + Vector3.up * HeadHeight, dmg, combo);
+            if (t.LastHitStop > 0f) _freezeUntil = Time.unscaledTime + t.LastHitStop;
+            _flinchDur = Mathf.Max(0.12f, flinch);
+            _flinchUntil = Time.time + _flinchDur;
+            // Knockback: a shove away from the hit, except while committed to a swing (armored windup).
+            if (Mobile && !committed && kb > 0f)
+            {
+                var from = t.LastHitFrom;
+                var away = from == Vector3.zero ? -Toward(PlayerPos()) : Flatten(transform.position - from);
+                _knock = away * Mathf.Sqrt(32f * kb);
+            }
+            Log($"hurt dmg={dmg} health={t.Health} combo={combo} kb={kb:0.0} flinch={flinch:0.00}");
+            if (t.Health <= 0f) return;
+            bool stagger = _hitsSinceStagger >= StaggerHits || (heavy && !committed);
+            if (stagger && State != EnemyState.Stagger)
             {
                 _hitsSinceStagger = 0;
                 Enter(EnemyState.Stagger);
@@ -380,30 +500,31 @@ namespace ThreeRealms
             _vert += -24f * Time.deltaTime;
             var motion = wish * speed * Time.deltaTime;
             motion.y = _vert * Time.deltaTime;
+            if (_knock.sqrMagnitude > 0.01f)
+            {
+                motion += _knock * Time.deltaTime;
+                _knock = Vector3.MoveTowards(_knock, Vector3.zero, 16f * Time.deltaTime);
+            }
             Controller.Move(motion);
         }
 
         void SpawnMarker()
         {
             DestroyMarker();
-            _marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            _marker.name = "TelegraphMarker";
-            Object.Destroy(_marker.GetComponent<Collider>());
-            float radius = Kind == EnemyKind.Pylon ? AttackReach : Mathf.Max(1.1f, AttackReach * 0.45f);
-            var pos = Kind == EnemyKind.Pylon
-                ? transform.position
-                : transform.position + Flatten(transform.forward) * (AttackReach * 0.55f);
-            pos.y = 0.05f;
-            _marker.transform.position = pos;
-            _marker.transform.localScale = new Vector3(radius * 2f, 0.03f, radius * 2f);
-            var mat = GreyboxMaterials.Make(new Color(1f, 0.55f, 0.12f, 0.7f));
-            var r = _marker.GetComponent<Renderer>();
-            if (r != null && mat != null) r.sharedMaterial = mat;
+            _marker = TelegraphMarker.Create(Shape, AttackReach, AttackArc, AttackWidth);
+            PlaceMarker();
+            _marker.SetProgress(0f);
+        }
+
+        void PlaceMarker()
+        {
+            if (_marker == null) return;
+            _marker.SetPose(transform.position, transform.eulerAngles.y, transform.position.y);
         }
 
         void DestroyMarker()
         {
-            if (_marker != null) { Object.Destroy(_marker); _marker = null; }
+            if (_marker != null) { Object.Destroy(_marker.gameObject); _marker = null; }
         }
 
         void CacheColors()

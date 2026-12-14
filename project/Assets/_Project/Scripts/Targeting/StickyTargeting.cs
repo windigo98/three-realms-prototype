@@ -17,13 +17,8 @@ namespace ThreeRealms
             {
                 if (Target != null && !StillValid(Target, LoseRange)) Target = null;
                 var best = FindBest(AcquireRange);
-                if (Target == null) Target = best != null ? best.Aim : null;
-                else
-                {
-                    var cur = Target.GetComponent<CombatTarget>() ?? Target.GetComponentInParent<CombatTarget>();
-                    if (best != null && (cur == null || best.Priority > cur.Priority))
-                        Target = best.Aim;
-                }
+                if (best != null) Target = best.Aim;
+                else if (Target != null && !OnScreen(Target.position)) Target = null;
             }
         }
 
@@ -43,17 +38,46 @@ namespace ThreeRealms
             return Horizontal(Target);
         }
 
+        // Genshin-style soft target score: closeness 0.7, facing 0.3, current target x1.2,
+        // priority by kind (enemies over the dummy), and off-screen targets are skipped.
+        public float ClosenessWeight = 0.7f;
+        public float FacingWeight = 0.3f;
+        public float CurrentBonus = 1.2f;
+
+        public float Score(CombatTarget t, float range, bool isCurrent)
+        {
+            float d = Horizontal(t.Aim);
+            if (d > (isCurrent ? LoseRange : range)) return 0f;
+            if (!OnScreen(t.Aim.position + Vector3.up)) return 0f;
+            var to = t.Aim.position - transform.position; to.y = 0f;
+            var fwd = transform.forward; fwd.y = 0f;
+            float ang = to.sqrMagnitude < 0.0001f || fwd.sqrMagnitude < 0.0001f ? 0f : Vector3.Angle(fwd, to);
+            float closeness = Mathf.Clamp01(1f - d / Mathf.Max(1f, range));
+            float facing = Mathf.Clamp01(1f - ang / 180f);
+            float s = ClosenessWeight * closeness + FacingWeight * facing;
+            s *= t.Priority >= 8 ? 1f : 0.35f;
+            if (isCurrent) s *= CurrentBonus;
+            return s;
+        }
+
+        static bool OnScreen(Vector3 world)
+        {
+            var cam = UnityEngine.Camera.main;
+            if (cam == null) return true;
+            var v = cam.WorldToViewportPoint(world);
+            return v.z > 0f && v.x > -0.05f && v.x < 1.05f && v.y > -0.05f && v.y < 1.05f;
+        }
+
         CombatTarget FindBest(float range)
         {
             CombatTarget best = null;
-            float bestScore = float.NegativeInfinity;
+            float bestScore = 0f;
             foreach (var t in CombatTarget.All)
             {
                 if (t == null || !t.IsTargetable) continue;
                 if (t.GetComponentInParent<GuardianMotor>() != null) continue;
-                float d = Horizontal(t.Aim);
-                if (d > range) continue;
-                float score = t.Priority * 1000f - d;
+                bool cur = Target != null && (t.Aim == Target || t.transform == Target);
+                float score = Score(t, range, cur);
                 if (score > bestScore) { bestScore = score; best = t; }
             }
             return best;

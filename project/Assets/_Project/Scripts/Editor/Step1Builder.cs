@@ -47,9 +47,11 @@ namespace ThreeRealms.Editor
             Directory.CreateDirectory("Assets/_Project/Resources/Weapons");
             EnsureGreyboxMaterial();
             EnsureWeaponProfile();
+            EnsureTelegraphMaterial();
             IncludeShaders(
                 "Universal Render Pipeline/Lit",
-                "Universal Render Pipeline/Simple Lit"
+                "Universal Render Pipeline/Simple Lit",
+                "Universal Render Pipeline/Unlit"
             );
         }
 
@@ -78,6 +80,41 @@ namespace ThreeRealms.Editor
             }
         }
 
+        // Flat translucent materials: ground danger markers (TERA-style telegraphs) and the blade trail.
+        static void EnsureTelegraphMaterial()
+        {
+            EnsureTransparentUnlit("Assets/_Project/Resources/TelegraphUnlit.mat", new Color(1f, 0.2f, 0.1f, 0.4f));
+            EnsureTransparentUnlit("Assets/_Project/Resources/TrailUnlit.mat", new Color(0.82f, 0.92f, 1f, 0.55f));
+        }
+
+        static void EnsureTransparentUnlit(string path, Color color)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null)
+            {
+                Debug.LogError("[Step1] Could not find URP Unlit for " + path);
+                return;
+            }
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            bool created = mat == null;
+            if (created) mat = new Material(shader);
+            mat.shader = shader;
+            mat.SetColor("_BaseColor", color);
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetFloat("_Cull", 0f);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = 3000;
+            mat.SetShaderPassEnabled("ShadowCaster", false);
+            if (created) AssetDatabase.CreateAsset(mat, path);
+            else EditorUtility.SetDirty(mat);
+            Debug.Log("[Step1] Transparent material " + (created ? "created" : "updated") + " " + path);
+        }
+
         static void EnsureWeaponProfile()
         {
             const string path = "Assets/_Project/Resources/Weapons/Placeholder.asset";
@@ -89,10 +126,12 @@ namespace ThreeRealms.Editor
                 AssetDatabase.CreateAsset(so, path);
                 Debug.Log("[Step1] Created " + path + " reach=" + so.Stats.Reach);
             }
-            else if (existing.Stats == null)
+            else
             {
+                // The placeholder profile is regenerated from code defaults so weight/feel tuning lands.
                 existing.Stats = WeaponStats.Placeholder();
                 EditorUtility.SetDirty(existing);
+                AssetDatabase.SaveAssets();
             }
         }
 

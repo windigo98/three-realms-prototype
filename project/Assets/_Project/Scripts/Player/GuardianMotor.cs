@@ -41,6 +41,9 @@ namespace ThreeRealms
             if (Input == null) Input = GetComponent<FrameInput>();
         }
 
+        /// <summary>True while a jump press would be accepted (grounded or inside the short grace).</summary>
+        public bool CanJump => !_inJump && Time.time <= _groundedUntil;
+
         public void Move(float speedMultiplier)
         {
             if (Input == null) return;
@@ -110,6 +113,20 @@ namespace ThreeRealms
                 _apexY = transform.position.y;
 
             LogSpeed(wish.sqrMagnitude > 0.04f, top);
+        }
+
+        /// <summary>Stand still but keep gravity (result screens).</summary>
+        public void Settle()
+        {
+            float dt = Time.deltaTime;
+            PlanarVelocity = Vector3.MoveTowards(PlanarVelocity, Vector3.zero, (RunSpeed / Mathf.Max(0.04f, AccelTime)) * dt);
+            IsGrounded = _cc != null && _cc.isGrounded;
+            if (IsGrounded && _vert <= 0f) { _vert = -2f; _inJump = false; }
+            _vert += Gravity * (_vert < 0f ? FallGravityScale : 1f) * dt;
+            var motion = PlanarVelocity * dt;
+            motion.y = _vert * dt;
+            if (_cc != null) _cc.Move(motion);
+            else transform.position += motion;
         }
 
         /// <summary>Short committed step used by combo lunges.</summary>

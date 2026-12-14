@@ -20,6 +20,11 @@ namespace ThreeRealms
 
         Vector3 _pos;
         Vector3 _nudge;
+        /// <summary>Accessibility: turn camera shake off (also a debug-menu toggle).</summary>
+        public bool ReduceMotion;
+        float _shakeMag;
+        float _shakeLeft;
+        float _shakeDur = 0.1f;
 
         public Transform Pivot { get; private set; }
 
@@ -58,10 +63,28 @@ namespace ThreeRealms
             _pos = Vector3.Lerp(_pos, desired, 1f - Mathf.Exp(-FollowLag * Time.deltaTime));
             transform.position = _pos;
             transform.LookAt(focus, Vector3.up);
+            if (_shakeLeft > 0f)
+            {
+                float k = Mathf.Clamp01(_shakeLeft / _shakeDur);
+                transform.position += Random.insideUnitSphere * (_shakeMag * k);
+                _shakeLeft -= Time.unscaledDeltaTime;
+            }
             if (Pivot != null)
             {
                 Pivot.position = Subject.position;
                 Pivot.rotation = Quaternion.Euler(0f, Yaw, 0f);
+            }
+        }
+
+        /// <summary>Short camera shake on contact. Stronger hits pass a larger magnitude.</summary>
+        public void Shake(float magnitude, float duration)
+        {
+            if (ReduceMotion) return;
+            if (magnitude >= _shakeMag * Mathf.Clamp01(_shakeLeft / _shakeDur) || _shakeLeft <= 0f)
+            {
+                _shakeMag = magnitude;
+                _shakeDur = Mathf.Max(0.02f, duration);
+                _shakeLeft = _shakeDur;
             }
         }
 

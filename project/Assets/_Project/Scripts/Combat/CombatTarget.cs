@@ -30,11 +30,30 @@ namespace ThreeRealms
 
         void OnDisable() => All.Remove(this);
 
+        public Vector3 LastHitFrom;
+        public float LastKnockback;
+        public float LastFlinch;
+        public float LastHitStop;
+
+        /// <summary>Hit with weight: knockback meters and flinch seconds ride along for the target's hit-react.</summary>
+        public void ApplyHit(float damage, Vector3 from, int comboIndex, float knockback, float flinch, float hitStop = 0f)
+        {
+            if (IsDead) return;
+            LastHitStop = hitStop;
+            LastKnockback = knockback;
+            LastFlinch = flinch;
+            ApplyHit(damage, from, comboIndex);
+        }
+
         public void ApplyHit(float damage, Vector3 from, int comboIndex)
         {
             if (IsDead) return;
+            LastHitFrom = from;
             Health = Mathf.Max(0f, Health - damage);
             Hit?.Invoke(this, damage, comboIndex);
+            LastKnockback = 0f;
+            LastFlinch = 0f;
+            LastHitStop = 0f;
             if (Health <= 0f)
             {
                 IsDead = true;

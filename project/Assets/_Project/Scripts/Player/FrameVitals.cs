@@ -28,6 +28,10 @@ namespace ThreeRealms
         public bool IsDead { get; private set; }
         public event Action Died;
         public event Action Revived;
+        /// <summary>Fired when the player actually takes damage (clears the input buffer).</summary>
+        public event Action Damaged;
+
+        public void AddPulse(float amount) => Pulse = Mathf.Clamp(Pulse + amount, 0f, MaxPulse);
 
         public float Health01 => MaxHealth <= 0 ? 0 : Mathf.Clamp01(Health / MaxHealth);
         public float Pulse01 => MaxPulse <= 0 ? 0 : Mathf.Clamp01(Pulse / MaxPulse);
@@ -57,6 +61,7 @@ namespace ThreeRealms
             float dmg = Mathf.Min(Mathf.Max(0f, damage), cap);
             Health = Mathf.Max(0f, Health - dmg);
             NotifyCombat();
+            Damaged?.Invoke();
             Debug.Log($"[Step1] player hit dmg={dmg} health={Health} src={source}");
             if (Health <= 0f)
             {
@@ -75,6 +80,23 @@ namespace ThreeRealms
             _iFrameUntil = Time.time + 1.2f;
             Revived?.Invoke();
             Debug.Log("[Step1] player respawn");
+        }
+
+        /// <summary>Retry: full Health and Pulse, no Charge, short i-frames.</summary>
+        public void ResetForRetry()
+        {
+            Charge = 0f;
+            RespawnFull();
+        }
+
+        /// <summary>Test hook for the fight's fail path.</summary>
+        public void DebugKill()
+        {
+            if (IsDead) return;
+            Health = 0f;
+            IsDead = true;
+            Debug.Log("[Step1] player death (debug)");
+            Died?.Invoke();
         }
 
         void Update()

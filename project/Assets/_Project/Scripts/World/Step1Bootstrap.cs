@@ -53,10 +53,8 @@ namespace ThreeRealms
             RenderSettings.fogEndDistance = 160f;
 
             var frame = GuardianFactory.Build(new Vector3(0f, 0.6f, -6f), root);
-            var dummy = BuildDummy(new Vector3(0f, 0f, 8f), root);
-            var walkerA = GreyboxEnemies.BuildWalker(new Vector3(-8f, 0f, 5f), root, frame.transform, "walker-0");
-            var walkerB = GreyboxEnemies.BuildWalker(new Vector3(10f, 0f, 6f), root, frame.transform, "walker-1");
-            var pylon = GreyboxEnemies.BuildPylon(new Vector3(-4f, 0f, 22f), root, frame.transform, "pylon-0");
+            // Training dummy stays, parked off to the side; the wave is spawned by YardFight.
+            var dummy = BuildDummy(new Vector3(-24f, 0f, -14f), root);
 
             var camGo = UnityEngine.Camera.main != null
                 ? UnityEngine.Camera.main.gameObject
@@ -116,10 +114,22 @@ namespace ThreeRealms
                 combo.ResolveProfile();
             }
 
+            var fight = hudGo.AddComponent<YardFight>();
+            fight.Root = root;
+            fight.PlayerBody = frame.transform;
+            fight.Motor = motor;
+            fight.Combo = combo;
+            fight.Dodge = dodge;
+            fight.Vitals = frame.GetComponent<FrameVitals>();
+            fight.CameraRig = follow;
+            fight.Input = frame.GetComponent<FrameInput>();
+            fight.PlayerSpawn = frame.transform.position;
+
+            var overlay = hudGo.AddComponent<FightOverlay>();
+            overlay.Fight = fight;
+            overlay.Vitals = frame.GetComponent<FrameVitals>();
+
             _ = dummy;
-            _ = walkerA;
-            _ = walkerB;
-            _ = pylon;
         }
 
         static GameObject BuildDummy(Vector3 pos, Transform parent)

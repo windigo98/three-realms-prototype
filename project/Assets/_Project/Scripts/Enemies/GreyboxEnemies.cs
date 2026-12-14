@@ -45,9 +45,39 @@ namespace ThreeRealms
             brain.Mobile = true;
             brain.WalkSpeed = 3.2f;
             brain.PreferredRange = 3.0f;
-            brain.TelegraphDuration = 0.62f;
+            brain.TelegraphDuration = 0.7f;
             brain.AttackDamage = 10f;
-            brain.AttackReach = 3.0f;
+            // Cone swipe. The ground marker is the real hit area (reach 3.6 m, 100 degrees).
+            brain.Shape = AttackShape.Cone;
+            brain.AttackReach = 3.6f;
+            brain.AttackArc = 100f;
+            brain.HeadHeight = 2.6f;
+            return root;
+        }
+
+        /// <summary>Walker variant with a long grey lance and a line thrust. Same brain, different shape.</summary>
+        public static GameObject BuildLancer(Vector3 pos, Transform parent, Transform player, string label)
+        {
+            var root = BuildWalker(pos, parent, player, label);
+            var arm = root.transform.Find("Arm");
+            if (arm != null)
+            {
+                arm.localScale = new Vector3(0.14f, 0.14f, 2.6f);
+                arm.localPosition = new Vector3(0.5f, 1.15f, 1.2f);
+            }
+            var target = root.GetComponent<CombatTarget>();
+            target.MaxHealth = 45f;
+            target.Health = 45f;
+            var brain = root.GetComponent<EnemyBrain>();
+            brain.WalkSpeed = 3.4f;
+            brain.PreferredRange = 5.0f;
+            brain.PreferredRangeSlack = 0.8f;
+            brain.TelegraphDuration = 0.8f;
+            brain.AttackDamage = 12f;
+            brain.Shape = AttackShape.Line;
+            brain.AttackReach = 6.5f;
+            brain.AttackWidth = 1.8f;
+            brain.RecacheRig();
             return root;
         }
 
@@ -83,12 +113,16 @@ namespace ThreeRealms
             brain.NoticeRange = 12f;
             brain.LoseRange = 16f;
             brain.PreferredRange = 0f;
-            brain.TelegraphDuration = 0.7f;
+            brain.TelegraphDuration = 0.9f;
             brain.AttackDuration = 0.2f;
             brain.RecoverDuration = 1.1f;
             brain.AttackCooldown = 2.4f;
             brain.AttackDamage = 12f;
-            brain.AttackReach = 4.0f;
+            // Ground slam, full circle. Marker radius equals the hit radius.
+            brain.Shape = AttackShape.Circle;
+            brain.AttackReach = 4.5f;
+            brain.TriggerRange = 7.0f;
+            brain.HeadHeight = 3.4f;
             brain.StaggerHits = 4;
             brain.RespawnDelay = 6f;
             return root;

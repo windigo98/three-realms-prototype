@@ -45,7 +45,13 @@ namespace ThreeRealms
             }
             // Poll touches here (before FrameInput) so HIT/DODGE/JUMP fire the same frame.
             // IMGUI GUI.Button is unreliable on iOS/WebGL with the Input System only.
-            HandleTouch(Scale);
+            if (YardFight.Modal)
+            {
+                // Result screen owns the pointer; FightOverlay reads the Touchscreen for Retry.
+                _stickFinger = -1; _lookFinger = -1; _stickValue = Vector2.zero;
+                if (Input != null) { Input.UiMove = Vector2.zero; Input.UiPointerConsumed = true; }
+            }
+            else HandleTouch(Scale);
             DamagePopup.Cull();
         }
 
@@ -57,7 +63,7 @@ namespace ThreeRealms
             float x = 16f * s;
             float y = 14f * s;
 
-            DrawBar(new Rect(x, y, barW, barH), "Health", Vitals != null ? Vitals.Health01 : 0f,
+            DrawBar(new Rect(x, y, barW, barH), Vitals != null ? $"Health {Mathf.CeilToInt(Vitals.Health)}/{Mathf.RoundToInt(Vitals.MaxHealth)}" : "Health", Vitals != null ? Vitals.Health01 : 0f,
                 new Color(0.75f, 0.25f, 0.25f), new Color(0.35f, 0.1f, 0.1f), s);
             y += barH + 8f * s;
             DrawBar(new Rect(x, y, barW, barH), "Pulse", Vitals != null ? Vitals.Pulse01 : 0f,
@@ -359,6 +365,9 @@ namespace ThreeRealms
             GUILayout.EndHorizontal();
             var cur = Quality != null ? Quality.Current.ToString() : "?";
             GUILayout.Label("Current: " + cur + "  target " + (cur == "High" ? "60" : "30") + " fps", ls);
+
+            if (CameraRig != null)
+                CameraRig.ReduceMotion = GUILayout.Toggle(CameraRig.ReduceMotion, "Reduce camera shake", ls);
 
             GUILayout.Space(8);
             GUILayout.Label("Hardpoint snap test", ls);
