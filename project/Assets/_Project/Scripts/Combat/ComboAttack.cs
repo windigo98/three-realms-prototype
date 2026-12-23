@@ -27,6 +27,10 @@ namespace ThreeRealms
         public bool IsInRecovery { get; private set; }
         public bool IsInHitStop => Time.unscaledTime < _hitStopUntil;
         public WeaponStats Stats => _stats;
+        public float SwingElapsed => _animT;
+        public float CurrentStartup => _startup;
+        public float CurrentRecover => _lastRecover;
+        public event System.Action<int, float, float> SwingStarted;
 
         WeaponStats _stats;
         float _windowUntil;
@@ -58,6 +62,7 @@ namespace ThreeRealms
         readonly List<Quaternion> _upperRot = new List<Quaternion>();
         TrailRenderer _trail;
         bool _rigResolved;
+        bool _useAnimator;
         GuardianMotor _motor;
 
         static readonly Vector3 Hip = new Vector3(0f, 0.9f, 0f);
@@ -178,6 +183,16 @@ namespace ThreeRealms
             if (_weapon == null) return;
 
             if (IsAttacking && !IsInHitStop) _animT += Time.deltaTime;
+
+            if (IsAttacking)
+            {
+                if (_trail != null) _trail.emitting = _animT >= _startup * 0.55f && _animT <= _startup + _lastRecover * 0.55f;
+            }
+            else if (_trail != null) _trail.emitting = false;
+
+            // When a Humanoid Animator drives the Guardian rig, do not overwrite bone transforms with greybox poses.
+            if (_useAnimator) return;
+
             float target = IsAttacking ? 1f : 0f;
             _poseWeight = Mathf.MoveTowards(_poseWeight, target, (IsAttacking ? 20f : 7f) * Time.unscaledDeltaTime);
 
@@ -186,9 +201,7 @@ namespace ThreeRealms
             {
                 int h = Mathf.Clamp(PendingHit, 0, 2);
                 p = Sample(h, _animT, _startup, _lastRecover);
-                if (_trail != null) _trail.emitting = _animT >= _startup * 0.55f && _animT <= _startup + _lastRecover * 0.55f;
             }
-            else if (_trail != null) _trail.emitting = false;
 
             if (!IsAttacking && _poseWeight <= 0.001f)
             {
@@ -244,18 +257,28 @@ namespace ThreeRealms
         {
             if (_rigResolved) return;
             _rigResolved = true;
-            foreach (var n in new[] { "Torso", "Head", "HP_CO", "HP_CH", "HP_LA", "HP_RA", "HP_SM" })
+            var anim = GetComponentInChildren<Animator>();
+            _useAnimator = anim != null && anim.runtimeAnimatorController != null;
+
+            var hp = GetComponent<FrameHardpoints>();
+            _weapon = hp != null ? hp.GetAnchor(HardpointId.WM) : null;
+            if (_weapon == null) _weapon = transform.Find("HP_WM");
+
+            if (!_useAnimator)
             {
-                var t = transform.Find(n);
-                if (t == null) continue;
-                _upper.Add(t); _upperPos.Add(t.localPosition); _upperRot.Add(t.localRotation);
+                foreach (var n in new[] { "Torso", "Head", "HP_CO", "HP_CH", "HP_LA", "HP_RA", "HP_SM" })
+                {
+                    var t = transform.Find(n);
+                    if (t == null) continue;
+                    _upper.Add(t); _upperPos.Add(t.localPosition); _upperRot.Add(t.localRotation);
+                }
+                if (_weapon != null)
+                {
+                    _weaponRest = _weapon.localRotation;
+                    _upper.Add(_weapon); _upperPos.Add(_weapon.localPosition); _upperRot.Add(Quaternion.identity);
+                }
             }
-            _weapon = transform.Find("HP_WM");
-            if (_weapon == null) return;
-            _weaponRest = _weapon.localRotation;
-            // The weapon anchor also follows the body twist; position handled like the other upper-body parts.
-            _upper.Add(_weapon); _upperPos.Add(_weapon.localPosition); _upperRot.Add(Quaternion.identity);
-            BuildTrail();
+            if (_weapon != null) BuildTrail();
         }
 
         void BuildTrail()
@@ -314,6 +337,7 @@ namespace ThreeRealms
             float strikeTime = Mathf.Max(0.03f, _startup * 0.4f);
             _lungeStartAt = _clock + _startup * 0.6f;
             _lungeRate = lunge / strikeTime;
+            SwingStarted?.Invoke(hit, _startup, _lastRecover);
             Debug.Log($"[Step1] combo start hit={hit} startup={_startup:0.00} reach={_stats.Reach:0.00} lunge={lunge:0.00}");
         }
 

@@ -53,6 +53,24 @@ namespace ThreeRealms
             }
             else HandleTouch(Scale);
             DamagePopup.Cull();
+            var kb = Keyboard.current;
+            if (kb != null && kb.f8Key.wasPressedThisFrame) LogProbe();
+        }
+
+        void LogProbe()
+        {
+            float yaw = CameraRig != null ? CameraRig.Yaw : 0f;
+            float pitch = CameraRig != null ? CameraRig.Pitch : 0f;
+            var anim = FindAnyObjectByType<GuardianAnimator>();
+            string state = anim != null ? anim.CurrentStateName : "none";
+            float speed = anim != null && anim.RigAnimator != null ? anim.RigAnimator.speed : -1f;
+            bool hasAnim = anim != null && anim.RigAnimator != null && anim.RigAnimator.runtimeAnimatorController != null;
+            bool fitted = Hardpoints != null && Hardpoints.AllFitted();
+            var wm = Hardpoints != null ? Hardpoints.GetAnchor(HardpointId.WM) : null;
+            string wmPos = wm != null ? $"{wm.position.x:0.00},{wm.position.y:0.00},{wm.position.z:0.00}" : "none";
+            var co = Hardpoints != null ? Hardpoints.GetAnchor(HardpointId.CO) : null;
+            string coPos = co != null ? $"{co.position.x:0.00},{co.position.y:0.00},{co.position.z:0.00}" : "none";
+            Debug.Log($"[Step1] probe yaw={yaw:0.0} pitch={pitch:0.0} anim={hasAnim} state={state} animSpd={speed:0.00} hpFitted={fitted} wm={wmPos} co={coPos}");
         }
 
         void OnGUI()
@@ -128,10 +146,27 @@ namespace ThreeRealms
             return hitBtn || dodgeBtn || jumpBtn;
         }
 
+        static Rect Pad(Rect r, float p) => new Rect(r.x - p, r.y - p, r.width + p * 2f, r.height + p * 2f);
+
+        Rect DebugRect(float s) => new Rect(Screen.width - 150f * s, 38f * s, 134f * s, 36f * s);
+        Rect DebugPanelRect(float s) => new Rect(16f * s, 110f * s, 320f * s, 260f * s);
+
+        bool InDebugUi(Vector2 screen, float s)
+        {
+            var gui = ToGui(screen);
+            if (Pad(DebugRect(s), 6f * s).Contains(gui)) return true;
+            if (ShowDebug && DebugPanelRect(s).Contains(gui)) return true;
+            return false;
+        }
+
         bool InActionZone(Vector2 screen, float s)
         {
-            // HIT + JUMP stacked, DODGE to the left. Taller than the old two-button cluster.
-            return screen.x > Screen.width - 240f * s && screen.y < 280f * s;
+            // Guard only the actual HIT / DODGE / JUMP button cluster with a small padding
+            // so the rest of the right side stays free for camera look drag.
+            ActionRects(s, out var hit, out var dodge, out var jump);
+            var gui = ToGui(screen);
+            float p = 8f * s;
+            return Pad(hit, p).Contains(gui) || Pad(dodge, p).Contains(gui) || Pad(jump, p).Contains(gui);
         }
 
         void PressAction(bool hitBtn, bool dodgeBtn, bool jumpBtn)
@@ -180,6 +215,11 @@ namespace ThreeRealms
                         usedPointer = true;
                         continue;
                     }
+                    if (InDebugUi(pos, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        continue;
+                    }
                     if (InActionZone(pos, s) || id == _stickFinger || id == _lookFinger)
                         Input.UiPointerConsumed = true;
                     RoutePointer(id, pos, began, phasePressed, ended, s);
@@ -195,7 +235,12 @@ namespace ThreeRealms
                 bool ended = mouse.leftButton.wasReleasedThisFrame;
                 if (down || began || ended)
                 {
-                    if (InSprintButton(pos, s))
+                    if (InDebugUi(pos, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        usedPointer = true;
+                    }
+                    else if (InSprintButton(pos, s))
                     {
                         Input.UiPointerConsumed = true;
                         Input.UiSprint = true;
@@ -255,7 +300,8 @@ namespace ThreeRealms
 
             if (began)
             {
-                if (pos.x < Screen.width * 0.45f && pos.y < Screen.height * 0.6f && _stickFinger < 0)
+                bool inStickArea = pos.x < Screen.width * 0.45f && pos.y < Screen.height * 0.55f;
+                if (inStickArea && _stickFinger < 0)
                 {
                     if (Time.unscaledTime - _lastStickTap < 0.32f && Input != null)
                         Input.UiSprintLatch = true;
@@ -265,8 +311,9 @@ namespace ThreeRealms
                     _stickValue = Vector2.zero;
                     if (Input != null) Input.UiPointerConsumed = true;
                 }
-                else if (pos.x >= Screen.width * 0.45f && _lookFinger < 0)
+                else if (!inStickArea && _lookFinger < 0)
                 {
+                    // Upper-left, upper-right, and lower-right outside action buttons all orbit the camera.
                     _lookFinger = id;
                     _lookLast = pos;
                     if (Input != null) Input.UiPointerConsumed = true;
@@ -285,7 +332,15 @@ namespace ThreeRealms
             {
                 var delta = pos - _lookLast;
                 _lookLast = pos;
-                if (Input != null) Input.UiLook += delta * (Input.TouchLookSensitivity);
+                if (Input != null)
+                {
+                    float invScale = 1f / Mathf.Max(0.85f, s);
+                    var scaled = delta * invScale;
+                    Input.UiLook += new Vector2(
+                        scaled.x * Input.TouchLookSensitivity,
+                        scaled.y * Input.TouchLookSensitivity * Input.TouchLookVerticalScale
+                    );
+                }
             }
 
             if (ended)

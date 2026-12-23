@@ -19,6 +19,7 @@ namespace ThreeRealms.Editor
         public static void SetupProject()
         {
             EnsureFolders();
+            GuardianAnimSetup.BuildAssets();
             ApplyPlayerSettings();
             ApplyQualitySettings();
             CreateScene();

@@ -34,7 +34,8 @@ namespace ThreeRealms
 
         public float LookSensitivity = 1.4f;
         public float GamepadLookSensitivity = 90f;
-        public float TouchLookSensitivity = 0.30f;
+        public float TouchLookSensitivity = 3.2f;
+        public float TouchLookVerticalScale = 0.48f;
 
         bool _sprintLatch;
         float _lastForwardTap = -10f;
