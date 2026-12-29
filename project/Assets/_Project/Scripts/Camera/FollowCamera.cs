@@ -6,6 +6,11 @@ namespace ThreeRealms
     /// <summary>Third-person camera that follows the Frame and frames the sticky target.</summary>
     public class FollowCamera : MonoBehaviour
     {
+        public const string PrefSensitivity = "TR_CamSens";
+        public const string PrefInvertY = "TR_CamInvertY";
+        public const float MinSensitivity = 0.25f;
+        public const float MaxSensitivity = 2.50f;
+
         public Transform Subject;
         public StickyTargeting Targeting;
         public FrameInput Input;
@@ -17,6 +22,9 @@ namespace ThreeRealms
         public float Pitch = 12f;
         public float FollowLag = 20f;
         public float TargetBias = 0.28f;
+
+        public float SensitivityMultiplier = 1.0f;
+        public bool InvertVertical;
 
         Vector3 _pos;
         Vector3 _nudge;
@@ -33,6 +41,23 @@ namespace ThreeRealms
             var pivotGo = new GameObject("CameraPivot");
             Pivot = pivotGo.transform;
             Pivot.SetParent(null, true);
+
+            SensitivityMultiplier = Mathf.Clamp(PlayerPrefs.GetFloat(PrefSensitivity, 1.0f), MinSensitivity, MaxSensitivity);
+            InvertVertical = PlayerPrefs.GetInt(PrefInvertY, 0) == 1;
+        }
+
+        public void SetSensitivity(float mult)
+        {
+            SensitivityMultiplier = Mathf.Clamp(mult, MinSensitivity, MaxSensitivity);
+            PlayerPrefs.SetFloat(PrefSensitivity, SensitivityMultiplier);
+            PlayerPrefs.Save();
+        }
+
+        public void SetInvertVertical(bool invert)
+        {
+            InvertVertical = invert;
+            PlayerPrefs.SetInt(PrefInvertY, InvertVertical ? 1 : 0);
+            PlayerPrefs.Save();
         }
 
         void LateUpdate()
@@ -40,8 +65,10 @@ namespace ThreeRealms
             if (Subject == null) return;
             if (Input != null)
             {
-                Yaw += Input.Look.x * 0.12f;
-                Pitch = Mathf.Clamp(Pitch - Input.Look.y * 0.12f, MinPitch, MaxPitch);
+                float sens = Mathf.Clamp(SensitivityMultiplier, MinSensitivity, MaxSensitivity);
+                float ySign = InvertVertical ? 1f : -1f;
+                Yaw += Input.Look.x * 0.12f * sens;
+                Pitch = Mathf.Clamp(Pitch + ySign * Input.Look.y * 0.12f * sens, MinPitch, MaxPitch);
             }
 
             Vector3 focus = Subject.position + Vector3.up * 1.4f;

@@ -65,6 +65,7 @@ namespace ThreeRealms.Editor
 
             BuildAnimatorController(clips);
             BuildStylizedRobotRigPrefab(Ual1Path, avatar);
+            BuildMixamoAssets();
             AssetDatabase.SaveAssets();
             Debug.Log($"[Step1] Guardian animation setup complete: {clips.Count}/{NeededClips.Length} clips, Avatar, Rig prefab, Controller.");
         }
@@ -374,6 +375,181 @@ namespace ThreeRealms.Editor
             go.transform.position = worldPos;
             go.transform.rotation = worldRot;
             go.transform.SetParent(bone, true);
+        }
+
+        const string MixamoSourceDir = "Assets/_Project/AnimationsMixamo/Source";
+        const string MixamoTPosePath = "Assets/_Project/AnimationsMixamo/Source/XBot_TPose.fbx";
+        const string MixamoClipsDir = "Assets/_Project/AnimationsMixamo/Clips";
+        const string MixamoOverridePath = "Assets/_Project/AnimationsMixamo/Resources/GuardianAnimatorMixamo.overrideController";
+
+        static readonly (string fbxFile, string clipName, string baseClipName, bool loop)[] MixamoClips =
+        {
+            ("Idle.fbx",     "Mixamo_Idle",      "Idle_Loop",       true),
+            ("Run.fbx",      "Mixamo_Run",       "Jog_Fwd_Loop",    true),
+            ("Run.fbx",      "Mixamo_Run",       "Sprint_Loop",     true),
+            ("Jump.fbx",     "Mixamo_JumpStart", "Jump_Start",      false),
+            ("Jump.fbx",     "Mixamo_JumpLoop",  "Jump_Loop",       true),
+            ("Dodge.fbx",    "Mixamo_Dodge",     "Roll",            false),
+            ("Swing1.fbx",   "Mixamo_Swing1",    "Sword_Regular_A", false),
+            ("Swing2.fbx",   "Mixamo_Swing2",    "Sword_Regular_B", false),
+            ("Swing3.fbx",   "Mixamo_Swing3",    "Sword_Regular_C", false),
+            ("HitReact.fbx", "Mixamo_HitReact",  "Hit_Chest",       false),
+        };
+
+        public static void BuildMixamoAssets()
+        {
+            if (!File.Exists(MixamoTPosePath))
+            {
+                Debug.Log("[Step1] Mixamo private source folder absent; building CC0 Standard animation set only.");
+                return;
+            }
+
+            Directory.CreateDirectory(MixamoClipsDir);
+            Directory.CreateDirectory("Assets/_Project/AnimationsMixamo/Resources");
+
+            // 1) Ensure XBot_TPose.fbx is imported as Humanoid and grab its Avatar.
+            EnsureHumanoidImport(MixamoTPosePath);
+            AssetDatabase.Refresh();
+            var xbotAvatar = FindHumanAvatar(MixamoTPosePath);
+            if (xbotAvatar == null)
+            {
+                Debug.LogError("[Step1] Failed to find Humanoid Avatar in " + MixamoTPosePath);
+                return;
+            }
+
+            // 2) Ensure each Mixamo animation FBX copies XBot's Avatar and bakes root motion into pose.
+            var seenFbx = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var spec in MixamoClips)
+            {
+                string fbxPath = $"{MixamoSourceDir}/{spec.fbxFile}";
+                if (!seenFbx.Add(fbxPath)) continue;
+                EnsureMixamoAnimImport(fbxPath, xbotAvatar);
+            }
+            AssetDatabase.Refresh();
+
+            // 3) Extract standalone .anim assets into AnimationsMixamo/Clips/.
+            var extractedByName = new Dictionary<string, AnimationClip>();
+            foreach (var spec in MixamoClips)
+            {
+                if (extractedByName.ContainsKey(spec.clipName)) continue;
+                string fbxPath = $"{MixamoSourceDir}/{spec.fbxFile}";
+                var clip = ExtractClipToDir(fbxPath, spec.clipName, spec.loop, MixamoClipsDir);
+                if (clip != null) extractedByName[spec.clipName] = clip;
+                else Debug.LogError($"[Step1] Missing Mixamo clip {spec.clipName} in {fbxPath}");
+            }
+
+            // 4) Build AnimatorOverrideController over GuardianAnimator.controller.
+            var baseCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(ControllerPath);
+            if (baseCtrl == null)
+            {
+                Debug.LogError("[Step1] Base GuardianAnimator.controller missing; cannot build Mixamo override.");
+                return;
+            }
+
+            if (AssetDatabase.LoadAssetAtPath<AnimatorOverrideController>(MixamoOverridePath) != null)
+                AssetDatabase.DeleteAsset(MixamoOverridePath);
+
+            var aoc = new AnimatorOverrideController(baseCtrl) { name = "GuardianAnimatorMixamo" };
+            var overrides = new List<KeyValuePair<AnimationClip, AnimationClip>>(aoc.overridesCount);
+            aoc.GetOverrides(overrides);
+
+            var mapByBase = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
+            foreach (var spec in MixamoClips)
+            {
+                if (extractedByName.TryGetValue(spec.clipName, out var mc))
+                    mapByBase[spec.baseClipName] = mc;
+            }
+
+            int applied = 0;
+            for (int i = 0; i < overrides.Count; i++)
+            {
+                var baseClip = overrides[i].Key;
+                if (baseClip != null && mapByBase.TryGetValue(baseClip.name, out var replacement))
+                {
+                    overrides[i] = new KeyValuePair<AnimationClip, AnimationClip>(baseClip, replacement);
+                    applied++;
+                }
+            }
+            aoc.ApplyOverrides(overrides);
+            AssetDatabase.CreateAsset(aoc, MixamoOverridePath);
+            EditorUtility.SetDirty(aoc);
+            Debug.Log($"[Step1] Mixamo override controller ready: {extractedByName.Count} clips extracted, {applied} overrides applied (Downed keeps CC0 Death01).");
+        }
+
+        static Avatar FindHumanAvatar(string fbxPath)
+        {
+            var sub = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
+            if (sub == null) return null;
+            foreach (var obj in sub)
+            {
+                if (obj is Avatar av && av.isHuman) return av;
+            }
+            return null;
+        }
+
+        static void EnsureMixamoAnimImport(string fbxPath, Avatar sourceAvatar)
+        {
+            var importer = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
+            if (importer == null)
+            {
+                Debug.LogWarning("[Step1] Mixamo FBX not found at " + fbxPath);
+                return;
+            }
+            importer.bakeAxisConversion = true;
+            importer.animationType = ModelImporterAnimationType.Human;
+            importer.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+            importer.sourceAvatar = sourceAvatar;
+            importer.materialImportMode = ModelImporterMaterialImportMode.None;
+            importer.importCameras = false;
+            importer.importLights = false;
+            importer.SaveAndReimport();
+        }
+
+        static AnimationClip ExtractClipToDir(string fbxPath, string clipName, bool loop, string outDir)
+        {
+            string outPath = $"{outDir}/{clipName}.anim";
+            var subAssets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
+            AnimationClip src = null;
+            if (subAssets != null)
+            {
+                foreach (var obj in subAssets)
+                {
+                    if (obj is AnimationClip ac && !ac.name.StartsWith("__preview__", StringComparison.Ordinal))
+                    {
+                        if (ac.name == clipName) { src = ac; break; }
+                    }
+                }
+                if (src == null)
+                {
+                    foreach (var obj in subAssets)
+                    {
+                        if (obj is AnimationClip ac && !ac.name.StartsWith("__preview__", StringComparison.Ordinal))
+                        {
+                            src = ac;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (src == null) return AssetDatabase.LoadAssetAtPath<AnimationClip>(outPath);
+
+            var copy = UnityEngine.Object.Instantiate(src);
+            copy.name = clipName;
+            var settings = AnimationUtility.GetAnimationClipSettings(copy);
+            settings.loopTime = loop;
+            settings.keepOriginalOrientation = true;
+            settings.keepOriginalPositionY = true;
+            settings.keepOriginalPositionXZ = true;
+            settings.loopBlendOrientation = true;
+            settings.loopBlendPositionY = true;
+            settings.loopBlendPositionXZ = true;
+            AnimationUtility.SetAnimationClipSettings(copy, settings);
+
+            var existing = AssetDatabase.LoadAssetAtPath<AnimationClip>(outPath);
+            if (existing != null) AssetDatabase.DeleteAsset(outPath);
+            AssetDatabase.CreateAsset(copy, outPath);
+            Debug.Log($"[Step1] Extracted Mixamo clip {clipName} len={copy.length:0.00}s loop={loop}");
+            return AssetDatabase.LoadAssetAtPath<AnimationClip>(outPath);
         }
     }
 }

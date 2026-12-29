@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace ThreeRealms
@@ -5,11 +6,14 @@ namespace ThreeRealms
     /// <summary>
     /// Drives the Guardian Frame's Humanoid Animator from GuardianMotor, ComboAttack,
     /// DodgeController, and FrameVitals. Retimes clips heavier for robots (slower windups,
-    /// snappier strikes, deliberate recovery) and pauses Animator.speed during local hit-stop
-    /// without touching Time.timeScale.
+    /// snappier strikes, deliberate recovery), pauses Animator.speed during local hit-stop
+    /// without touching Time.timeScale, and supports runtime switching between the CC0 Standard
+    /// set and the optional Mixamo override set.
     /// </summary>
     public class GuardianAnimator : MonoBehaviour
     {
+        public const string PrefAnimSet = "TR_AnimSet";
+
         public Animator RigAnimator;
         public GuardianMotor Motor;
         public ComboAttack Combo;
@@ -17,11 +21,29 @@ namespace ThreeRealms
         public FrameVitals Vitals;
 
         public string CurrentStateName { get; private set; } = "Idle";
+        public bool HasMixamo => _mixamoController != null;
+        public bool UseMixamo { get; private set; }
+        public string ActiveSetName => UseMixamo && HasMixamo ? "Mixamo" : "Standard";
+
+        public string ActiveClipName
+        {
+            get
+            {
+                if (RigAnimator == null || RigAnimator.runtimeAnimatorController == null) return "none";
+                var infos = RigAnimator.GetCurrentAnimatorClipInfo(0);
+                if (infos != null && infos.Length > 0 && infos[0].clip != null)
+                    return infos[0].clip.name;
+                return "none";
+            }
+        }
 
         static readonly int SpeedHash = Animator.StringToHash("Speed");
         static readonly int GroundedHash = Animator.StringToHash("IsGrounded");
         static readonly int DodgingHash = Animator.StringToHash("IsDodging");
         static readonly int DeadHash = Animator.StringToHash("IsDead");
+
+        RuntimeAnimatorController _standardController;
+        RuntimeAnimatorController _mixamoController;
 
         bool _wasJumping;
         float _overrideUntil;
@@ -36,7 +58,14 @@ namespace ThreeRealms
             if (Combo == null) Combo = GetComponent<ComboAttack>();
             if (Dodge == null) Dodge = GetComponent<DodgeController>();
             if (Vitals == null) Vitals = GetComponent<FrameVitals>();
-            CacheClipLengths();
+
+            _standardController = Resources.Load<RuntimeAnimatorController>("GuardianAnimator");
+            if (_standardController == null && RigAnimator != null)
+                _standardController = RigAnimator.runtimeAnimatorController;
+            _mixamoController = Resources.Load<RuntimeAnimatorController>("GuardianAnimatorMixamo");
+
+            bool savedMixamo = PlayerPrefs.GetInt(PrefAnimSet, 0) == 1;
+            ApplyAnimSet(savedMixamo && HasMixamo, false);
         }
 
         void OnEnable()
@@ -63,19 +92,95 @@ namespace ThreeRealms
             }
         }
 
+        public void SetAnimSet(bool useMixamo)
+        {
+            ApplyAnimSet(useMixamo && HasMixamo, true);
+        }
+
+        public void ToggleAnimSet()
+        {
+            if (!HasMixamo)
+            {
+                Debug.Log("[Step1] animSet=Standard (Mixamo set not bundled)");
+                return;
+            }
+            ApplyAnimSet(!UseMixamo, true);
+        }
+
+        void ApplyAnimSet(bool useMixamo, bool savePref)
+        {
+            UseMixamo = useMixamo && HasMixamo;
+            if (RigAnimator != null)
+            {
+                var target = UseMixamo ? _mixamoController : _standardController;
+                if (target != null)
+                {
+                    RigAnimator.runtimeAnimatorController = target;
+                    string resume = string.IsNullOrEmpty(CurrentStateName) ? "Idle" : CurrentStateName;
+                    RigAnimator.Play(resume, 0, 0f);
+                    RigAnimator.Update(0f);
+                }
+            }
+            CacheClipLengths();
+            if (savePref)
+            {
+                PlayerPrefs.SetInt(PrefAnimSet, UseMixamo ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+            Debug.Log($"[Step1] animSet={ActiveSetName} hasMixamo={HasMixamo} clip={ActiveClipName}");
+        }
+
         void CacheClipLengths()
         {
+            _dodgeClipLen = 0.9f;
+            _swingClipLen[0] = 0.85f;
+            _swingClipLen[1] = 0.85f;
+            _swingClipLen[2] = 1.05f;
             if (RigAnimator == null || RigAnimator.runtimeAnimatorController == null) return;
-            foreach (var clip in RigAnimator.runtimeAnimatorController.animationClips)
+
+            var ctrl = RigAnimator.runtimeAnimatorController;
+            if (ctrl is AnimatorOverrideController aoc)
+            {
+                var overrides = new List<KeyValuePair<AnimationClip, AnimationClip>>(aoc.overridesCount);
+                aoc.GetOverrides(overrides);
+                foreach (var kv in overrides)
+                {
+                    var key = kv.Key;
+                    var val = kv.Value != null ? kv.Value : kv.Key;
+                    if (key == null || val == null) continue;
+                    ApplyClipLen(key.name, val.length);
+                }
+                return;
+            }
+
+            foreach (var clip in ctrl.animationClips)
             {
                 if (clip == null) continue;
-                switch (clip.name)
-                {
-                    case "Roll": _dodgeClipLen = Mathf.Max(0.25f, clip.length); break;
-                    case "Sword_Regular_A": _swingClipLen[0] = Mathf.Max(0.25f, clip.length); break;
-                    case "Sword_Regular_B": _swingClipLen[1] = Mathf.Max(0.25f, clip.length); break;
-                    case "Sword_Regular_C": _swingClipLen[2] = Mathf.Max(0.25f, clip.length); break;
-                }
+                ApplyClipLen(clip.name, clip.length);
+            }
+        }
+
+        void ApplyClipLen(string keyName, float len)
+        {
+            float clamped = Mathf.Max(0.25f, len);
+            switch (keyName)
+            {
+                case "Roll":
+                case "Mixamo_Dodge":
+                    _dodgeClipLen = clamped;
+                    break;
+                case "Sword_Regular_A":
+                case "Mixamo_Swing1":
+                    _swingClipLen[0] = clamped;
+                    break;
+                case "Sword_Regular_B":
+                case "Mixamo_Swing2":
+                    _swingClipLen[1] = clamped;
+                    break;
+                case "Sword_Regular_C":
+                case "Mixamo_Swing3":
+                    _swingClipLen[2] = clamped;
+                    break;
             }
         }
 
@@ -88,7 +193,7 @@ namespace ThreeRealms
             _overrideUntil = Time.time + startup + recover;
             CurrentStateName = state;
             RigAnimator.CrossFadeInFixedTime(state, 0.045f, 0, 0f);
-            Debug.Log($"[Step1] anim state={state}");
+            Debug.Log($"[Step1] anim state={state} set={ActiveSetName}");
         }
 
         void OnDodged()
@@ -98,7 +203,7 @@ namespace ThreeRealms
             _overrideUntil = Time.time + (Dodge != null ? Dodge.Duration : 0.40f);
             CurrentStateName = "Dodge";
             RigAnimator.CrossFadeInFixedTime("Dodge", 0.04f, 0, 0f);
-            Debug.Log("[Step1] anim state=Dodge");
+            Debug.Log($"[Step1] anim state=Dodge set={ActiveSetName}");
         }
 
         void OnDamaged()
@@ -111,7 +216,7 @@ namespace ThreeRealms
             _overrideUntil = Time.time + 0.34f;
             CurrentStateName = "HitReact";
             RigAnimator.CrossFadeInFixedTime("HitReact", 0.04f, 0, 0f);
-            Debug.Log("[Step1] anim state=HitReact");
+            Debug.Log($"[Step1] anim state=HitReact set={ActiveSetName}");
         }
 
         void OnDied()
@@ -122,7 +227,7 @@ namespace ThreeRealms
             CurrentStateName = "Downed";
             RigAnimator.speed = 0.9f;
             RigAnimator.CrossFadeInFixedTime("Downed", 0.08f, 0, 0f);
-            Debug.Log("[Step1] anim state=Downed");
+            Debug.Log($"[Step1] anim state=Downed set={ActiveSetName}");
         }
 
         void OnRevived()
@@ -175,7 +280,7 @@ namespace ThreeRealms
                 _overrideUntil = Time.time + 0.25f;
                 CurrentStateName = "JumpStart";
                 RigAnimator.CrossFadeInFixedTime("JumpStart", 0.05f, 0, 0f);
-                Debug.Log("[Step1] anim state=JumpStart");
+                Debug.Log($"[Step1] anim state=JumpStart set={ActiveSetName}");
             }
             _wasJumping = jumping;
 

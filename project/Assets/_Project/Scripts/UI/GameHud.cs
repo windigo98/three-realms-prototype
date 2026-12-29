@@ -4,23 +4,34 @@ using UnityEngine.InputSystem;
 
 namespace ThreeRealms
 {
-    /// <summary>Health / Pulse / Charge bars, FPS, virtual stick, look drag, and a debug menu.</summary>
+    /// <summary>
+    /// Health / Pulse / Charge bars, optional FPS + render-scale readout, touch-safe Settings panel
+    /// (Animation set toggle, Look sensitivity slider, Invert Y look, Show FPS, Auto quality),
+    /// virtual stick, look drag, and a debug menu.
+    /// </summary>
     [DefaultExecutionOrder(-200)]
     public class GameHud : MonoBehaviour
     {
+        public const string PrefShowFps = "TR_ShowFps";
+
         public FrameVitals Vitals;
         public FrameInput Input;
         public FrameHardpoints Hardpoints;
         public QualityTierController Quality;
         public FollowCamera CameraRig;
         public FallRecovery Recovery;
+        public GuardianAnimator Anim;
 
         public bool ShowDebug;
+        public bool ShowSettings;
+        public bool ShowFps;
+
         float _fps;
         float _fpsAccum;
         int _fpsFrames;
         int _stickFinger = -1;
         int _lookFinger = -1;
+        int _sliderFinger = -1;
         float _lastStickTap = -10f;
         Vector2 _stickCenter;
         Vector2 _stickValue;
@@ -33,6 +44,25 @@ namespace ThreeRealms
 
         float Scale => Mathf.Clamp(Screen.height / 700f, 0.85f, 2.2f);
 
+        void Awake()
+        {
+            ShowFps = PlayerPrefs.GetInt(PrefShowFps, 0) == 1;
+        }
+
+        public void SetShowFps(bool show)
+        {
+            ShowFps = show;
+            PlayerPrefs.SetInt(PrefShowFps, ShowFps ? 1 : 0);
+            PlayerPrefs.Save();
+            Debug.Log($"[Step1] showFps={ShowFps}");
+        }
+
+        GuardianAnimator ResolveAnim()
+        {
+            if (Anim == null) Anim = FindAnyObjectByType<GuardianAnimator>();
+            return Anim;
+        }
+
         void Update()
         {
             _fpsFrames++;
@@ -43,26 +73,38 @@ namespace ThreeRealms
                 _fpsFrames = 0;
                 _fpsAccum = 0f;
             }
-            // Poll touches here (before FrameInput) so HIT/DODGE/JUMP fire the same frame.
+
+            // Poll touches here (before FrameInput) so HIT/DODGE/JUMP and Settings fire the same frame.
             // IMGUI GUI.Button is unreliable on iOS/WebGL with the Input System only.
             if (YardFight.Modal)
             {
                 // Result screen owns the pointer; FightOverlay reads the Touchscreen for Retry.
-                _stickFinger = -1; _lookFinger = -1; _stickValue = Vector2.zero;
+                _stickFinger = -1; _lookFinger = -1; _sliderFinger = -1; _stickValue = Vector2.zero;
                 if (Input != null) { Input.UiMove = Vector2.zero; Input.UiPointerConsumed = true; }
             }
             else HandleTouch(Scale);
+
             DamagePopup.Cull();
             var kb = Keyboard.current;
-            if (kb != null && kb.f8Key.wasPressedThisFrame) LogProbe();
+            if (kb != null)
+            {
+                if (kb.f7Key.wasPressedThisFrame) ResolveAnim()?.ToggleAnimSet();
+                if (kb.f8Key.wasPressedThisFrame) LogProbe();
+                if (kb.f9Key.wasPressedThisFrame) Quality?.ToggleDebugLowFps();
+            }
         }
 
         void LogProbe()
         {
             float yaw = CameraRig != null ? CameraRig.Yaw : 0f;
             float pitch = CameraRig != null ? CameraRig.Pitch : 0f;
-            var anim = FindAnyObjectByType<GuardianAnimator>();
+            float sens = CameraRig != null ? CameraRig.SensitivityMultiplier : 1f;
+            bool invY = CameraRig != null && CameraRig.InvertVertical;
+            var anim = ResolveAnim();
             string state = anim != null ? anim.CurrentStateName : "none";
+            string animSet = anim != null ? anim.ActiveSetName : "none";
+            string clip = anim != null ? anim.ActiveClipName : "none";
+            bool hasMix = anim != null && anim.HasMixamo;
             float speed = anim != null && anim.RigAnimator != null ? anim.RigAnimator.speed : -1f;
             bool hasAnim = anim != null && anim.RigAnimator != null && anim.RigAnimator.runtimeAnimatorController != null;
             bool fitted = Hardpoints != null && Hardpoints.AllFitted();
@@ -70,13 +112,21 @@ namespace ThreeRealms
             string wmPos = wm != null ? $"{wm.position.x:0.00},{wm.position.y:0.00},{wm.position.z:0.00}" : "none";
             var co = Hardpoints != null ? Hardpoints.GetAnchor(HardpointId.CO) : null;
             string coPos = co != null ? $"{co.position.x:0.00},{co.position.y:0.00},{co.position.z:0.00}" : "none";
-            Debug.Log($"[Step1] probe yaw={yaw:0.0} pitch={pitch:0.0} anim={hasAnim} state={state} animSpd={speed:0.00} hpFitted={fitted} wm={wmPos} co={coPos}");
+            string tier = Quality != null ? Quality.Current.ToString() : "none";
+            float rScale = Quality != null ? Quality.CurrentRenderScale : 1f;
+            bool autoQ = Quality != null && Quality.AutoQuality;
+            float smFps = Quality != null ? Quality.SmoothedFps : _fps;
+            Debug.Log(
+                $"[Step1] probe yaw={yaw:0.0} pitch={pitch:0.0} sens={sens:0.00} invertY={invY} " +
+                $"anim={hasAnim} animSet={animSet} hasMixamo={hasMix} state={state} clip={clip} animSpd={speed:0.00} " +
+                $"showFps={ShowFps} fps={smFps:0.0} autoQ={autoQ} tier={tier} scale={rScale:0.00} " +
+                $"hpFitted={fitted} wm={wmPos} co={coPos}");
         }
 
         void OnGUI()
         {
-            float s = Mathf.Clamp(Screen.height / 700f, 0.85f, 2.2f);
-            var barW = 220f * s;
+            float s = Scale;
+            var barW = Mathf.Min(220f * s, Screen.width * 0.42f);
             var barH = 16f * s;
             float x = 16f * s;
             float y = 14f * s;
@@ -90,19 +140,46 @@ namespace ThreeRealms
             DrawBar(new Rect(x, y, barW, barH), "Charge", Vitals != null ? Vitals.Charge01 : 0f,
                 new Color(0.95f, 0.75f, 0.2f), new Color(0.28f, 0.2f, 0.05f), s);
 
-            var fpsStyle = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(15 * s), alignment = TextAnchor.UpperRight };
-            fpsStyle.normal.textColor = _fps >= 28f ? Color.white : new Color(1f, 0.5f, 0.4f);
-            GUI.Label(new Rect(Screen.width - 150f * s, 10f * s, 138f * s, 28f * s),
-                $"FPS {_fps:0.0}", fpsStyle);
+            if (ShowFps)
+            {
+                float dispFps = Quality != null ? Quality.SmoothedFps : _fps;
+                string tierShort = Quality != null ? Quality.Current.ToString() : "Med";
+                float rScale = Quality != null ? Quality.CurrentRenderScale : 1f;
+                var fpsStyle = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(14 * s), alignment = TextAnchor.UpperRight, fontStyle = FontStyle.Bold };
+                fpsStyle.normal.textColor = dispFps >= 28f ? Color.white : new Color(1f, 0.5f, 0.4f);
+                GUI.Label(new Rect(Screen.width - 250f * s, 8f * s, 236f * s, 26f * s),
+                    $"FPS {dispFps:0.0} | {rScale:0.00}x {tierShort}", fpsStyle);
+            }
 
             DrawStick(s);
             DrawButtons(s);
             DrawPopups(s);
 
-            var dbg = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(14 * s) };
-            if (GUI.Button(new Rect(Screen.width - 150f * s, 38f * s, 134f * s, 36f * s), ShowDebug ? "Debug ▴" : "Debug ▾", dbg))
-                ShowDebug = !ShowDebug;
+            // Visual-only top-right buttons; clicks & touches are handled in HandleTouch so iOS works reliably.
+            var btnStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(14 * s), fontStyle = FontStyle.Bold };
+            GUI.Box(SettingsBtnRect(s), ShowSettings ? "Settings ^" : "Settings", btnStyle);
+            GUI.Box(DebugRect(s), ShowDebug ? "Debug ^" : "Debug", btnStyle);
 
+            // Big phone-tappable animation set toggle right under Settings (visible without opening Settings).
+            var anim = ResolveAnim();
+            if (anim != null)
+            {
+                var ar = AnimBtnRect(s);
+                var prevCol = GUI.color;
+                GUI.color = anim.UseMixamo ? new Color(0.16f, 0.55f, 0.68f, 0.94f) : new Color(0.20f, 0.24f, 0.30f, 0.92f);
+                GUI.DrawTexture(ar, WhiteTex());
+                GUI.color = prevCol;
+                var animBtnStyle = new GUIStyle(GUI.skin.button)
+                {
+                    fontSize = Mathf.RoundToInt(14 * s),
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter
+                };
+                animBtnStyle.normal.textColor = anim.UseMixamo ? new Color(0.85f, 0.99f, 1f) : Color.white;
+                GUI.Box(ar, anim.UseMixamo ? "ANIM: MIXAMO" : "ANIM: STANDARD", animBtnStyle);
+            }
+
+            if (ShowSettings) DrawSettingsPanel(s);
             if (ShowDebug) DrawDebug(s);
 
             if (!string.IsNullOrEmpty(_pulseWarn) && Time.unscaledTime < 0.01f) _pulseWarn = null;
@@ -117,6 +194,268 @@ namespace ThreeRealms
             GUI.color = new Color(0.06f, 0.07f, 0.09f, Recovery.Flash01 * 0.82f);
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), WhiteTex());
             GUI.color = prev;
+        }
+
+        // --- Layout helpers (all in IMGUI top-left coordinates) ---
+
+        Rect SettingsBtnRect(float s)
+        {
+            float top = ShowFps ? 34f * s : 12f * s;
+            float w = 104f * s;
+            float h = 36f * s;
+            return new Rect(Screen.width - 14f * s - w, top, w, h);
+        }
+
+        Rect DebugRect(float s)
+        {
+            var sr = SettingsBtnRect(s);
+            float w = 82f * s;
+            return new Rect(sr.x - 8f * s - w, sr.y, w, sr.height);
+        }
+
+        Rect AnimBtnRect(float s)
+        {
+            var sr = SettingsBtnRect(s);
+            float w = Mathf.Min(194f * s, Screen.width * 0.46f);
+            float h = 56f * s;
+            return new Rect(Screen.width - 14f * s - w, sr.yMax + 8f * s, w, h);
+        }
+
+        Rect DebugPanelRect(float s)
+        {
+            float w = Mathf.Min(320f * s, Screen.width - 32f * s);
+            return new Rect(16f * s, 110f * s, w, 260f * s);
+        }
+
+        struct SettingsLayout
+        {
+            public Rect Panel;
+            public Rect CloseBtn;
+            public Rect AnimBtn;
+            public Rect SensLabel;
+            public Rect SensMinus;
+            public Rect SensTrack;
+            public Rect SensPlus;
+            public Rect InvertBtn;
+            public Rect FpsBtn;
+            public Rect AutoQualityBtn;
+            public Rect StatusLabel;
+        }
+
+        SettingsLayout GetSettingsLayout(float s)
+        {
+            float pad = 12f * s;
+            float w = Mathf.Min(312f * s, Screen.width - 24f * s);
+            float rowH = 38f * s;
+            float gap = 8f * s;
+            float h = pad + 32f * s + gap      // header
+                    + rowH + gap               // anim set
+                    + 22f * s + rowH + gap     // sens label + slider row
+                    + rowH + gap               // invert Y
+                    + rowH + gap               // show FPS
+                    + rowH + gap               // auto quality
+                    + 22f * s + pad;           // status line
+
+            float top = AnimBtnRect(s).yMax + 8f * s;
+            if (top + h > Screen.height - 12f * s)
+                top = Mathf.Max(12f * s, Screen.height - h - 12f * s);
+            float left = Mathf.Clamp(Screen.width - 12f * s - w, 12f * s, Mathf.Max(12f * s, Screen.width - w - 12f * s));
+
+            var L = new SettingsLayout();
+            L.Panel = new Rect(left, top, w, h);
+            float ix = left + pad;
+            float iw = w - pad * 2f;
+            float cy = top + pad;
+
+            float closeW = 36f * s;
+            L.CloseBtn = new Rect(left + w - pad - closeW, cy, closeW, 32f * s);
+            cy += 32f * s + gap;
+
+            L.AnimBtn = new Rect(ix, cy, iw, rowH);
+            cy += rowH + gap;
+
+            L.SensLabel = new Rect(ix, cy, iw, 22f * s);
+            cy += 22f * s;
+
+            float stepW = 38f * s;
+            L.SensMinus = new Rect(ix, cy, stepW, rowH);
+            L.SensPlus = new Rect(ix + iw - stepW, cy, stepW, rowH);
+            L.SensTrack = new Rect(ix + stepW + 6f * s, cy, iw - (stepW + 6f * s) * 2f, rowH);
+            cy += rowH + gap;
+
+            L.InvertBtn = new Rect(ix, cy, iw, rowH);
+            cy += rowH + gap;
+
+            L.FpsBtn = new Rect(ix, cy, iw, rowH);
+            cy += rowH + gap;
+
+            L.AutoQualityBtn = new Rect(ix, cy, iw, rowH);
+            cy += rowH + gap;
+
+            L.StatusLabel = new Rect(ix, cy, iw, 22f * s);
+            return L;
+        }
+
+        void DrawSettingsPanel(float s)
+        {
+            var L = GetSettingsLayout(s);
+            var prev = GUI.color;
+            GUI.color = new Color(0.08f, 0.10f, 0.14f, 0.92f);
+            GUI.DrawTexture(L.Panel, WhiteTex());
+            GUI.color = prev;
+            GUI.Box(L.Panel, "");
+
+            var titleStyle = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(16 * s), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            titleStyle.normal.textColor = Color.white;
+            GUI.Label(new Rect(L.Panel.x + 12f * s, L.CloseBtn.y, L.Panel.width - 60f * s, L.CloseBtn.height), "Settings", titleStyle);
+
+            var btnStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(14 * s), fontStyle = FontStyle.Bold };
+            GUI.Box(L.CloseBtn, "X", btnStyle);
+
+            var anim = ResolveAnim();
+            string animLabel = anim == null ? "Anim: Standard"
+                : (anim.HasMixamo ? $"Anim: {anim.ActiveSetName}  (tap to switch)" : "Anim: Standard (only)");
+            GUI.Box(L.AnimBtn, animLabel, btnStyle);
+
+            float sens = CameraRig != null ? CameraRig.SensitivityMultiplier : 1f;
+            var labelStyle = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(13 * s), alignment = TextAnchor.MiddleLeft };
+            labelStyle.normal.textColor = Color.white;
+            GUI.Label(L.SensLabel, $"Look sensitivity: {sens:0.00}x", labelStyle);
+
+            GUI.Box(L.SensMinus, "-", btnStyle);
+            GUI.Box(L.SensPlus, "+", btnStyle);
+
+            // Slider track + fill + knob
+            float t = Mathf.InverseLerp(FollowCamera.MinSensitivity, FollowCamera.MaxSensitivity, sens);
+            float trackH = 10f * s;
+            float trackY = L.SensTrack.y + (L.SensTrack.height - trackH) * 0.5f;
+            var trackRect = new Rect(L.SensTrack.x, trackY, L.SensTrack.width, trackH);
+            GUI.color = new Color(0.25f, 0.28f, 0.34f, 1f);
+            GUI.DrawTexture(trackRect, WhiteTex());
+            GUI.color = new Color(0.32f, 0.72f, 0.98f, 1f);
+            GUI.DrawTexture(new Rect(trackRect.x, trackRect.y, trackRect.width * t, trackRect.height), WhiteTex());
+            float knobW = 16f * s;
+            float knobH = 26f * s;
+            float knobX = trackRect.x + trackRect.width * t - knobW * 0.5f;
+            float knobY = L.SensTrack.y + (L.SensTrack.height - knobH) * 0.5f;
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(knobX, knobY, knobW, knobH), WhiteTex());
+            GUI.color = prev;
+
+            bool invY = CameraRig != null && CameraRig.InvertVertical;
+            GUI.Box(L.InvertBtn, invY ? "Invert Y look: ON" : "Invert Y look: OFF", btnStyle);
+            GUI.Box(L.FpsBtn, ShowFps ? "Show FPS: ON" : "Show FPS: OFF", btnStyle);
+
+            bool autoQ = Quality != null && Quality.AutoQuality;
+            GUI.Box(L.AutoQualityBtn, autoQ ? "Auto quality: ON" : "Auto quality: OFF", btnStyle);
+
+            string tier = Quality != null ? Quality.Current.ToString() : "Medium";
+            float rScale = Quality != null ? Quality.CurrentRenderScale : 1f;
+            var subStyle = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(12 * s), alignment = TextAnchor.MiddleLeft };
+            subStyle.normal.textColor = new Color(0.80f, 0.84f, 0.90f);
+            GUI.Label(L.StatusLabel, $"Tier: {tier}  |  Render scale: {rScale:0.00}x", subStyle);
+        }
+
+        bool HandleSettingsPointer(int id, Vector2 screen, bool began, bool held, bool ended, float s)
+        {
+            var gui = ToGui(screen);
+
+            // Continue dragging slider even if finger drifts slightly off the track
+            if (_sliderFinger == id)
+            {
+                if (held && CameraRig != null)
+                {
+                    var L = GetSettingsLayout(s);
+                    float t = Mathf.Clamp01((gui.x - L.SensTrack.x) / Mathf.Max(1f, L.SensTrack.width));
+                    float v = Mathf.Lerp(FollowCamera.MinSensitivity, FollowCamera.MaxSensitivity, t);
+                    v = Mathf.Round(v * 20f) / 20f; // 0.05x increments
+                    CameraRig.SetSensitivity(v);
+                }
+                if (ended) _sliderFinger = -1;
+                return true;
+            }
+
+            if (Pad(SettingsBtnRect(s), 6f * s).Contains(gui))
+            {
+                if (began)
+                {
+                    ShowSettings = !ShowSettings;
+                    if (ShowSettings) ShowDebug = false;
+                }
+                return true;
+            }
+
+            if (Pad(DebugRect(s), 6f * s).Contains(gui))
+            {
+                if (began)
+                {
+                    ShowDebug = !ShowDebug;
+                    if (ShowDebug) ShowSettings = false;
+                }
+                return true;
+            }
+
+            if (!ShowSettings)
+            {
+                if (Pad(AnimBtnRect(s), 6f * s).Contains(gui))
+                {
+                    if (began) ResolveAnim()?.ToggleAnimSet();
+                    return true;
+                }
+                return false;
+            }
+
+            var layout = GetSettingsLayout(s);
+            if (!Pad(layout.Panel, 6f * s).Contains(gui))
+            {
+                if (Pad(AnimBtnRect(s), 6f * s).Contains(gui))
+                {
+                    if (began) ResolveAnim()?.ToggleAnimSet();
+                    return true;
+                }
+                return false;
+            }
+
+            if (began)
+            {
+                if (layout.CloseBtn.Contains(gui))
+                {
+                    ShowSettings = false;
+                }
+                else if (layout.AnimBtn.Contains(gui))
+                {
+                    ResolveAnim()?.ToggleAnimSet();
+                }
+                else if (layout.SensMinus.Contains(gui) && CameraRig != null)
+                {
+                    CameraRig.SetSensitivity(Mathf.Round((CameraRig.SensitivityMultiplier - 0.25f) * 20f) / 20f);
+                }
+                else if (layout.SensPlus.Contains(gui) && CameraRig != null)
+                {
+                    CameraRig.SetSensitivity(Mathf.Round((CameraRig.SensitivityMultiplier + 0.25f) * 20f) / 20f);
+                }
+                else if (layout.SensTrack.Contains(gui) && CameraRig != null)
+                {
+                    _sliderFinger = id;
+                    float t = Mathf.Clamp01((gui.x - layout.SensTrack.x) / Mathf.Max(1f, layout.SensTrack.width));
+                    float v = Mathf.Lerp(FollowCamera.MinSensitivity, FollowCamera.MaxSensitivity, t);
+                    v = Mathf.Round(v * 20f) / 20f;
+                    CameraRig.SetSensitivity(v);
+                }
+                else if (layout.InvertBtn.Contains(gui) && CameraRig != null)
+                {
+                    CameraRig.SetInvertVertical(!CameraRig.InvertVertical);
+                }
+                else if (layout.FpsBtn.Contains(gui))
+                {
+                    SetShowFps(!ShowFps);
+                }
+                else if (layout.AutoQualityBtn.Contains(gui) && Quality != null)
+                {
+                    Quality.SetAutoQuality(!Quality.AutoQuality);
+                }
+            }
+            return true;
         }
 
         void ActionRects(float s, out Rect hit, out Rect dodge, out Rect jump)
@@ -148,15 +487,10 @@ namespace ThreeRealms
 
         static Rect Pad(Rect r, float p) => new Rect(r.x - p, r.y - p, r.width + p * 2f, r.height + p * 2f);
 
-        Rect DebugRect(float s) => new Rect(Screen.width - 150f * s, 38f * s, 134f * s, 36f * s);
-        Rect DebugPanelRect(float s) => new Rect(16f * s, 110f * s, 320f * s, 260f * s);
-
-        bool InDebugUi(Vector2 screen, float s)
+        bool InDebugPanel(Vector2 screen, float s)
         {
             var gui = ToGui(screen);
-            if (Pad(DebugRect(s), 6f * s).Contains(gui)) return true;
-            if (ShowDebug && DebugPanelRect(s).Contains(gui)) return true;
-            return false;
+            return ShowDebug && DebugPanelRect(s).Contains(gui);
         }
 
         bool InActionZone(Vector2 screen, float s)
@@ -208,16 +542,21 @@ namespace ThreeRealms
                     var began = t.press.wasPressedThisFrame;
                     var ended = t.press.wasReleasedThisFrame;
                     usedPointer = true;
+
+                    if (HandleSettingsPointer(id, pos, began, phasePressed, ended, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        continue;
+                    }
+                    if (InDebugPanel(pos, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        continue;
+                    }
                     if (InSprintButton(pos, s))
                     {
                         Input.UiPointerConsumed = true;
                         Input.UiSprint = true;
-                        usedPointer = true;
-                        continue;
-                    }
-                    if (InDebugUi(pos, s))
-                    {
-                        Input.UiPointerConsumed = true;
                         continue;
                     }
                     if (InActionZone(pos, s) || id == _stickFinger || id == _lookFinger)
@@ -235,7 +574,12 @@ namespace ThreeRealms
                 bool ended = mouse.leftButton.wasReleasedThisFrame;
                 if (down || began || ended)
                 {
-                    if (InDebugUi(pos, s))
+                    if (HandleSettingsPointer(1002, pos, began, down, ended, s))
+                    {
+                        Input.UiPointerConsumed = true;
+                        usedPointer = true;
+                    }
+                    else if (InDebugPanel(pos, s))
                     {
                         Input.UiPointerConsumed = true;
                         usedPointer = true;
@@ -272,6 +616,10 @@ namespace ThreeRealms
                     _stickFinger = -1;
                     _stickValue = Vector2.zero;
                     Input.UiMove = Vector2.zero;
+                }
+                if (!down && _sliderFinger == 1002)
+                {
+                    _sliderFinger = -1;
                 }
             }
 
@@ -407,7 +755,7 @@ namespace ThreeRealms
 
         void DrawDebug(float s)
         {
-            var box = new Rect(16f * s, 110f * s, 320f * s, 260f * s);
+            var box = DebugPanelRect(s);
             GUI.Box(box, "");
             GUILayout.BeginArea(new Rect(box.x + 10f * s, box.y + 8f * s, box.width - 20f * s, box.height - 16f * s));
             var ls = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(14 * s) };
@@ -419,7 +767,9 @@ namespace ThreeRealms
             if (GUILayout.Button("High", bs)) Quality?.SetTier(QualityTier.High);
             GUILayout.EndHorizontal();
             var cur = Quality != null ? Quality.Current.ToString() : "?";
-            GUILayout.Label("Current: " + cur + "  target " + (cur == "High" ? "60" : "30") + " fps", ls);
+            var sc = Quality != null ? Quality.CurrentRenderScale : 1f;
+            var tgt = Quality != null ? Quality.TargetFps : 30;
+            GUILayout.Label($"Current: {cur} ({sc:0.00}x) target {tgt} fps", ls);
 
             if (CameraRig != null)
                 CameraRig.ReduceMotion = GUILayout.Toggle(CameraRig.ReduceMotion, "Reduce camera shake", ls);
@@ -442,7 +792,6 @@ namespace ThreeRealms
                 var p = Hardpoints.GetMounted(id) ?? Hardpoints.Unsnap(id);
                 if (p == null)
                 {
-                    // already unsnapped? try find in scene
                     foreach (var fp in Object.FindObjectsByType<FramePart>(FindObjectsSortMode.None))
                         if (fp.Slot == id) { p = fp; break; }
                 }

@@ -91,6 +91,7 @@ namespace ThreeRealms
             hud.Hardpoints = frame.GetComponent<FrameHardpoints>();
             hud.Quality = quality;
             hud.CameraRig = follow;
+            hud.Anim = frame.GetComponent<GuardianAnimator>();
 
             hud.Recovery = recovery;
 
