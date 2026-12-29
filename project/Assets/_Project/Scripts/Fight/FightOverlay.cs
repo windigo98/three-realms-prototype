@@ -19,7 +19,7 @@ namespace ThreeRealms
         bool _loggedRect;
         const float InputDelay = 0.6f;
 
-        float Scale => Mathf.Clamp(Screen.height / 700f, 0.85f, 2.2f);
+        float Scale => Mathf.Clamp(Mathf.Min(Screen.height / 700f, Screen.width / 460f), 0.85f, 2.2f);
 
         Rect RetryRect(float s)
         {
@@ -101,8 +101,11 @@ namespace ThreeRealms
         {
             float t = Fight.State == FightState.Ready ? 0f : (YardFight.Modal ? Fight.ClearTime : Fight.Elapsed);
             string line = $"BASTION YARD   {Fight.Alive}/{Fight.Total} left   {YardFight.FormatTime(t)}";
-            var st = Style(Mathf.RoundToInt(20 * s), FontStyle.Bold, TextAnchor.UpperCenter, Color.white);
-            Shadowed(new Rect(0f, 8f * s, Screen.width, 32f * s), line, st);
+            bool narrow = Screen.width < 620f * s;
+            float topY = narrow ? 140f * s : 8f * s;
+            int fontSize = Mathf.RoundToInt((narrow ? 16 : 20) * s);
+            var st = Style(fontSize, FontStyle.Bold, TextAnchor.UpperCenter, Color.white);
+            Shadowed(new Rect(0f, topY, Screen.width, 32f * s), line, st);
         }
 
         void DrawCenterText(float s, string text, float yFrac, int size)

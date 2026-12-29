@@ -70,7 +70,7 @@ namespace ThreeRealms.Editor
             Debug.Log($"[Step1] Guardian animation setup complete: {clips.Count}/{NeededClips.Length} clips, Avatar, Rig prefab, Controller.");
         }
 
-        static void EnsureHumanoidImport(string fbxPath)
+        static void EnsureHumanoidImport(string fbxPath, bool bakeAxisConversion = true)
         {
             var importer = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
             if (importer == null)
@@ -89,28 +89,43 @@ namespace ThreeRealms.Editor
                 importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 dirty = true;
             }
-            if (!importer.bakeAxisConversion)
+            if (importer.bakeAxisConversion != bakeAxisConversion)
             {
-                importer.bakeAxisConversion = true;
+                importer.bakeAxisConversion = bakeAxisConversion;
                 dirty = true;
             }
-            if (importer.clipAnimations == null || importer.clipAnimations.Length == 0)
+            var clips = (importer.clipAnimations != null && importer.clipAnimations.Length > 0)
+                ? importer.clipAnimations
+                : importer.defaultClipAnimations;
+            if (clips != null && clips.Length > 0)
             {
-                var def = importer.defaultClipAnimations;
-                foreach (var c in def)
+                bool clipDirty = importer.clipAnimations == null || importer.clipAnimations.Length == 0;
+                foreach (var c in clips)
                 {
-                    int bar = c.takeName.LastIndexOf('|');
-                    c.name = bar >= 0 ? c.takeName.Substring(bar + 1) : c.takeName;
-                    c.loopTime = c.name.EndsWith("_Loop", StringComparison.Ordinal);
-                    c.lockRootRotation = true;
-                    c.keepOriginalOrientation = true;
-                    c.lockRootHeightY = true;
-                    c.keepOriginalPositionY = true;
-                    c.lockRootPositionXZ = true;
-                    c.keepOriginalPositionXZ = true;
+                    if (bakeAxisConversion)
+                    {
+                        int bar = c.takeName.LastIndexOf('|');
+                        string desired = bar >= 0 ? c.takeName.Substring(bar + 1) : c.takeName;
+                        if (c.name != desired) { c.name = desired; clipDirty = true; }
+                        bool desiredLoop = c.name.EndsWith("_Loop", StringComparison.Ordinal);
+                        if (c.loopTime != desiredLoop) { c.loopTime = desiredLoop; clipDirty = true; }
+                    }
+                    if (!c.lockRootRotation || c.keepOriginalOrientation || !c.lockRootHeightY || !c.keepOriginalPositionY || !c.lockRootPositionXZ || !c.keepOriginalPositionXZ)
+                    {
+                        c.lockRootRotation = true;
+                        c.keepOriginalOrientation = false;
+                        c.lockRootHeightY = true;
+                        c.keepOriginalPositionY = true;
+                        c.lockRootPositionXZ = true;
+                        c.keepOriginalPositionXZ = true;
+                        clipDirty = true;
+                    }
                 }
-                importer.clipAnimations = def;
-                dirty = true;
+                if (clipDirty)
+                {
+                    importer.clipAnimations = clips;
+                    dirty = true;
+                }
             }
             if (dirty) importer.SaveAndReimport();
         }
@@ -140,7 +155,7 @@ namespace ThreeRealms.Editor
             copy.name = clipName;
             var settings = AnimationUtility.GetAnimationClipSettings(copy);
             settings.loopTime = loop;
-            settings.keepOriginalOrientation = true;
+            settings.keepOriginalOrientation = false;
             settings.keepOriginalPositionY = true;
             settings.keepOriginalPositionXZ = true;
             settings.loopBlendOrientation = true;
@@ -408,7 +423,7 @@ namespace ThreeRealms.Editor
             Directory.CreateDirectory("Assets/_Project/AnimationsMixamo/Resources");
 
             // 1) Ensure XBot_TPose.fbx is imported as Humanoid and grab its Avatar.
-            EnsureHumanoidImport(MixamoTPosePath);
+            EnsureHumanoidImport(MixamoTPosePath, false);
             AssetDatabase.Refresh();
             var xbotAvatar = FindHumanAvatar(MixamoTPosePath);
             if (xbotAvatar == null)
@@ -495,7 +510,7 @@ namespace ThreeRealms.Editor
                 Debug.LogWarning("[Step1] Mixamo FBX not found at " + fbxPath);
                 return;
             }
-            importer.bakeAxisConversion = true;
+            importer.bakeAxisConversion = false;
             importer.animationType = ModelImporterAnimationType.Human;
             importer.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
             importer.sourceAvatar = sourceAvatar;
@@ -537,7 +552,8 @@ namespace ThreeRealms.Editor
             copy.name = clipName;
             var settings = AnimationUtility.GetAnimationClipSettings(copy);
             settings.loopTime = loop;
-            settings.keepOriginalOrientation = true;
+            settings.keepOriginalOrientation = false;
+            settings.orientationOffsetY = 180f;
             settings.keepOriginalPositionY = true;
             settings.keepOriginalPositionXZ = true;
             settings.loopBlendOrientation = true;
@@ -548,7 +564,7 @@ namespace ThreeRealms.Editor
             var existing = AssetDatabase.LoadAssetAtPath<AnimationClip>(outPath);
             if (existing != null) AssetDatabase.DeleteAsset(outPath);
             AssetDatabase.CreateAsset(copy, outPath);
-            Debug.Log($"[Step1] Extracted Mixamo clip {clipName} len={copy.length:0.00}s loop={loop}");
+            Debug.Log($"[Step1] Extracted Mixamo clip {clipName} len={copy.length:0.00}s loop={loop} offsetY=180");
             return AssetDatabase.LoadAssetAtPath<AnimationClip>(outPath);
         }
     }

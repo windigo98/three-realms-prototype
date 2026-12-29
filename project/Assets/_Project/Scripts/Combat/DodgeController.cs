@@ -61,6 +61,8 @@ namespace ThreeRealms
             if (Vitals == null || !Vitals.TrySpendPulse(PulseCost)) return false;
 
             _dir = FlattenDir();
+            if (_dir.sqrMagnitude > 0.001f)
+                transform.rotation = Quaternion.LookRotation(_dir, Vector3.up);
             IsDodging = true;
             _endTime = Time.time + Duration;
             _readyTime = _endTime + Cooldown;

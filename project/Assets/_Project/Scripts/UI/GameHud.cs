@@ -32,7 +32,8 @@ namespace ThreeRealms
         int _stickFinger = -1;
         int _lookFinger = -1;
         int _sliderFinger = -1;
-        float _lastStickTap = -10f;
+        bool _touchSprinting;
+        float _touchSprintHoldUntil;
         Vector2 _stickCenter;
         Vector2 _stickValue;
         Vector2 _lookLast;
@@ -41,8 +42,11 @@ namespace ThreeRealms
         string _pulseWarn;
 
         const float StickRadius = 90f;
+        const float TouchSprintEnter = 0.87f;
+        const float TouchSprintExit = 0.75f;
+        const float TouchSprintHold = 0.15f;
 
-        float Scale => Mathf.Clamp(Screen.height / 700f, 0.85f, 2.2f);
+        float Scale => Mathf.Clamp(Mathf.Min(Screen.height / 700f, Screen.width / 460f), 0.85f, 2.2f);
 
         void Awake()
         {
@@ -80,9 +84,14 @@ namespace ThreeRealms
             {
                 // Result screen owns the pointer; FightOverlay reads the Touchscreen for Retry.
                 _stickFinger = -1; _lookFinger = -1; _sliderFinger = -1; _stickValue = Vector2.zero;
-                if (Input != null) { Input.UiMove = Vector2.zero; Input.UiPointerConsumed = true; }
+                _touchSprinting = false;
+                if (Input != null) { Input.UiMove = Vector2.zero; Input.UiSprint = false; Input.UiPointerConsumed = true; }
             }
-            else HandleTouch(Scale);
+            else
+            {
+                HandleTouch(Scale);
+                UpdateTouchSprint();
+            }
 
             DamagePopup.Cull();
             var kb = Keyboard.current;
@@ -116,9 +125,29 @@ namespace ThreeRealms
             float rScale = Quality != null ? Quality.CurrentRenderScale : 1f;
             bool autoQ = Quality != null && Quality.AutoQuality;
             float smFps = Quality != null ? Quality.SmoothedFps : _fps;
+            var motor = anim != null ? anim.Motor : FindAnyObjectByType<GuardianMotor>();
+            float velSpd = motor != null ? motor.PlanarSpeed : 0f;
+            bool isSprint = motor != null && motor.IsSprinting;
+            var sm = Hardpoints != null ? Hardpoints.GetAnchor(HardpointId.SM) : null;
+            Vector3 rootFwd = motor != null ? motor.transform.forward : Vector3.forward;
+            rootFwd.y = 0f;
+            if (rootFwd.sqrMagnitude > 0.0001f) rootFwd.Normalize();
+            Vector3 velDir = motor != null ? motor.PlanarVelocity : Vector3.zero;
+            velDir.y = 0f;
+            float velDeg = velDir.sqrMagnitude > 0.04f ? Mathf.Atan2(velDir.x, velDir.z) * Mathf.Rad2Deg : float.NaN;
+            float rootDeg = Mathf.Atan2(rootFwd.x, rootFwd.z) * Mathf.Rad2Deg;
+            Vector3 visFwd = (co != null && sm != null) ? (co.position - sm.position) : rootFwd;
+            visFwd.y = 0f;
+            if (visFwd.sqrMagnitude > 0.0001f) visFwd.Normalize();
+            float visDeg = Mathf.Atan2(visFwd.x, visFwd.z) * Mathf.Rad2Deg;
+            float faceErr = velDir.sqrMagnitude > 0.04f
+                ? Vector3.Angle(velDir.normalized, visFwd)
+                : Vector3.Angle(rootFwd, visFwd);
             Debug.Log(
                 $"[Step1] probe yaw={yaw:0.0} pitch={pitch:0.0} sens={sens:0.00} invertY={invY} " +
                 $"anim={hasAnim} animSet={animSet} hasMixamo={hasMix} state={state} clip={clip} animSpd={speed:0.00} " +
+                $"velSpd={velSpd:0.00} sprint={isSprint} stickMag={_stickValue.magnitude:0.00} " +
+                $"velDeg={(float.IsNaN(velDeg) ? "nan" : velDeg.ToString("0.0"))} rootDeg={rootDeg:0.0} visDeg={visDeg:0.0} faceErr={faceErr:0.0} " +
                 $"showFps={ShowFps} fps={smFps:0.0} autoQ={autoQ} tier={tier} scale={rScale:0.00} " +
                 $"hpFitted={fitted} wm={wmPos} co={coPos}");
         }
@@ -126,7 +155,7 @@ namespace ThreeRealms
         void OnGUI()
         {
             float s = Scale;
-            var barW = Mathf.Min(220f * s, Screen.width * 0.42f);
+            var barW = Mathf.Min(220f * s, Screen.width * 0.40f);
             var barH = 16f * s;
             float x = 16f * s;
             float y = 14f * s;
@@ -515,15 +544,37 @@ namespace ThreeRealms
             }
         }
 
-        Rect SprintRect(float s)
+        void UpdateTouchSprint()
         {
-            float bw = 70f * s, bh = 70f * s;
-            return new Rect(210f * s, Screen.height - 16f * s - bh, bw, bh);
-        }
-
-        bool InSprintButton(Vector2 screen, float s)
-        {
-            return SprintRect(s).Contains(ToGui(screen));
+            if (Input == null) return;
+            if (_stickFinger < 0)
+            {
+                _touchSprinting = false;
+                Input.UiSprint = false;
+                return;
+            }
+            float mag = _stickValue.magnitude;
+            float now = Time.unscaledTime;
+            if (mag < 0.18f)
+            {
+                _touchSprinting = false;
+            }
+            else if (!_touchSprinting)
+            {
+                if (mag >= TouchSprintEnter)
+                {
+                    _touchSprinting = true;
+                    _touchSprintHoldUntil = now + TouchSprintHold;
+                }
+            }
+            else
+            {
+                if (mag >= TouchSprintExit)
+                    _touchSprintHoldUntil = now + TouchSprintHold;
+                else if (now >= _touchSprintHoldUntil)
+                    _touchSprinting = false;
+            }
+            Input.UiSprint = _touchSprinting;
         }
 
         void HandleTouch(float s)
@@ -553,12 +604,6 @@ namespace ThreeRealms
                         Input.UiPointerConsumed = true;
                         continue;
                     }
-                    if (InSprintButton(pos, s))
-                    {
-                        Input.UiPointerConsumed = true;
-                        Input.UiSprint = true;
-                        continue;
-                    }
                     if (InActionZone(pos, s) || id == _stickFinger || id == _lookFinger)
                         Input.UiPointerConsumed = true;
                     RoutePointer(id, pos, began, phasePressed, ended, s);
@@ -582,12 +627,6 @@ namespace ThreeRealms
                     else if (InDebugPanel(pos, s))
                     {
                         Input.UiPointerConsumed = true;
-                        usedPointer = true;
-                    }
-                    else if (InSprintButton(pos, s))
-                    {
-                        Input.UiPointerConsumed = true;
-                        Input.UiSprint = true;
                         usedPointer = true;
                     }
                     else if (InActionButtons(pos, s, out var hitBtn, out var dodgeBtn, out var jumpBtn))
@@ -633,11 +672,6 @@ namespace ThreeRealms
         {
             // Action buttons first so look-drag / stick never steal HIT/DODGE/JUMP,
             // including a second finger while the stick is held.
-            if (InSprintButton(pos, s))
-            {
-                if (Input != null) { Input.UiSprint = true; Input.UiPointerConsumed = true; }
-                return;
-            }
             if (InActionButtons(pos, s, out var hitBtn, out var dodgeBtn, out var jumpBtn))
             {
                 if (began) PressAction(hitBtn, dodgeBtn, jumpBtn);
@@ -651,9 +685,6 @@ namespace ThreeRealms
                 bool inStickArea = pos.x < Screen.width * 0.45f && pos.y < Screen.height * 0.55f;
                 if (inStickArea && _stickFinger < 0)
                 {
-                    if (Time.unscaledTime - _lastStickTap < 0.32f && Input != null)
-                        Input.UiSprintLatch = true;
-                    _lastStickTap = Time.unscaledTime;
                     _stickFinger = id;
                     _stickCenter = pos;
                     _stickValue = Vector2.zero;
@@ -705,18 +736,30 @@ namespace ThreeRealms
 
         void DrawStick(float s)
         {
+            float r = StickRadius * s;
             if (_stickFinger < 0 && (Input == null || Input.Move.sqrMagnitude < 0.01f))
             {
                 // Resting ghost stick, bottom-left.
                 var rest = new Vector2(110f * s, 130f * s);
-                DrawCircle(rest, StickRadius * s, new Color(1, 1, 1, 0.12f));
-                DrawCircle(rest, 28f * s, new Color(1, 1, 1, 0.22f));
+                DrawRing(rest, r, new Color(1f, 1f, 1f, 0.20f));
+                DrawDisc(rest, 26f * s, new Color(1f, 1f, 1f, 0.24f));
                 return;
             }
             var center = _stickFinger >= 0 ? _stickCenter : new Vector2(110f * s, 130f * s);
-            DrawCircle(center, StickRadius * s, new Color(1, 1, 1, 0.18f));
-            var knob = center + _stickValue * (StickRadius * s);
-            DrawCircle(knob, 28f * s, new Color(1, 1, 1, 0.45f));
+            bool sprinting = _touchSprinting || (Input != null && Input.Sprint);
+            if (sprinting)
+            {
+                DrawRing(center, r + 6f * s, new Color(0.32f, 0.88f, 1f, 0.38f));
+                DrawDisc(center, r, new Color(0.28f, 0.82f, 1f, 0.16f));
+                DrawRing(center, r, new Color(0.45f, 0.94f, 1f, 0.85f));
+            }
+            else
+            {
+                DrawDisc(center, r, new Color(1f, 1f, 1f, 0.10f));
+                DrawRing(center, r, new Color(1f, 1f, 1f, 0.32f));
+            }
+            var knob = center + _stickValue * r;
+            DrawDisc(knob, 28f * s, sprinting ? new Color(0.72f, 0.97f, 1f, 0.78f) : new Color(1f, 1f, 1f, 0.50f));
         }
 
         void DrawButtons(float s)
@@ -727,8 +770,6 @@ namespace ThreeRealms
             GUI.Box(hit, "HIT", style);
             GUI.Box(dodge, "DODGE", style);
             GUI.Box(jump, "JUMP", style);
-            var sprintStyle = new GUIStyle(style) { fontSize = Mathf.RoundToInt(14 * s) };
-            GUI.Box(SprintRect(s), "SPRINT", sprintStyle);
         }
 
         void DrawPopups(float s)
@@ -834,11 +875,66 @@ namespace ThreeRealms
             return _white;
         }
 
-        static void DrawCircle(Vector2 center, float radius, Color c)
+        static Texture2D _discTex;
+        static Texture2D _ringTex;
+
+        static Texture2D DiscTex()
+        {
+            if (_discTex == null) _discTex = BuildCircleTex(64, false);
+            return _discTex;
+        }
+
+        static Texture2D RingTex()
+        {
+            if (_ringTex == null) _ringTex = BuildCircleTex(64, true);
+            return _ringTex;
+        }
+
+        static Texture2D BuildCircleTex(int size, bool ringOnly)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a;
+                    if (ringOnly)
+                    {
+                        float outer = Mathf.Clamp01((1.0f - d) / 0.08f);
+                        float inner = Mathf.Clamp01((d - 0.84f) / 0.08f);
+                        a = Mathf.Min(outer, inner);
+                    }
+                    else
+                    {
+                        a = Mathf.Clamp01((1.0f - d) / 0.08f);
+                    }
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            tex.Apply();
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            return tex;
+        }
+
+        static void DrawDisc(Vector2 center, float radius, Color c)
         {
             var prev = GUI.color;
             GUI.color = c;
-            GUI.DrawTexture(new Rect(center.x - radius, Screen.height - center.y - radius, radius * 2f, radius * 2f), WhiteTex());
+            GUI.DrawTexture(new Rect(center.x - radius, Screen.height - center.y - radius, radius * 2f, radius * 2f), DiscTex());
+            GUI.color = prev;
+        }
+
+        static void DrawRing(Vector2 center, float radius, Color c)
+        {
+            var prev = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(new Rect(center.x - radius, Screen.height - center.y - radius, radius * 2f, radius * 2f), RingTex());
             GUI.color = prev;
         }
     }

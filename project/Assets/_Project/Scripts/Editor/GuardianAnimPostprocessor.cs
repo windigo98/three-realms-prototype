@@ -7,7 +7,8 @@ namespace ThreeRealms.Editor
 {
     /// <summary>
     /// Configures Quaternius CC0 UAL FBX files and optional private Mixamo FBX files
-    /// as Unity Humanoid with in-place Bake Into Pose so movement stays code-driven.
+    /// as Unity Humanoid with in-place Bake Into Pose (Based Upon: Body Orientation)
+    /// so every clip faces +Z and movement stays code-driven.
     /// </summary>
     public sealed class GuardianAnimPostprocessor : AssetPostprocessor
     {
@@ -43,7 +44,8 @@ namespace ThreeRealms.Editor
             if (IsMixamoSource(assetPath))
             {
                 var model = (ModelImporter)assetImporter;
-                model.bakeAxisConversion = true;
+                // Mixamo FBX files are Maya Y-up; bakeAxisConversion flips them 180° around Y.
+                model.bakeAxisConversion = false;
                 model.animationType = ModelImporterAnimationType.Human;
                 model.materialImportMode = ModelImporterMaterialImportMode.None;
                 model.importCameras = false;
@@ -131,13 +133,15 @@ namespace ThreeRealms.Editor
                 cycleOffset = 0f
             };
             BakeInPlace(c);
+            c.rotationOffset = 180f;
             return c;
         }
 
         static void BakeInPlace(ModelImporterClipAnimation clip)
         {
             clip.lockRootRotation = true;
-            clip.keepOriginalOrientation = true;
+            // Based Upon: Body Orientation -> aligns Humanoid forward to +Z instead of raw FBX root yaw.
+            clip.keepOriginalOrientation = false;
             clip.lockRootHeightY = true;
             clip.keepOriginalPositionY = true;
             clip.lockRootPositionXZ = true;
