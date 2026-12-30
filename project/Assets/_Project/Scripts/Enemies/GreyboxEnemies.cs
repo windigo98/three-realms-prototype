@@ -35,6 +35,7 @@ namespace ThreeRealms
             target.Health = 55f;
             target.Label = label;
             target.BodyRadius = 0.45f;
+            target.HurtHeight = 2.1f;
 
             var brain = root.AddComponent<EnemyBrain>();
             brain.Kind = EnemyKind.Walker;
@@ -103,6 +104,7 @@ namespace ThreeRealms
             target.Health = 80f;
             target.Label = label;
             target.BodyRadius = 0.9f;
+            target.HurtHeight = 3.0f;
 
             var brain = root.AddComponent<EnemyBrain>();
             brain.Kind = EnemyKind.Pylon;

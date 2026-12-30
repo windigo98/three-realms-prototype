@@ -13,6 +13,7 @@ namespace ThreeRealms
     public class GameHud : MonoBehaviour
     {
         public const string PrefShowFps = "TR_ShowFps";
+        public bool ShowHitAreas => HitAreaDebug.Show;
 
         public FrameVitals Vitals;
         public FrameInput Input;
@@ -97,6 +98,7 @@ namespace ThreeRealms
             var kb = Keyboard.current;
             if (kb != null)
             {
+                if (kb.f6Key.wasPressedThisFrame) HitAreaDebug.Toggle();
                 if (kb.f7Key.wasPressedThisFrame) ResolveAnim()?.ToggleAnimSet();
                 if (kb.f8Key.wasPressedThisFrame) LogProbe();
                 if (kb.f9Key.wasPressedThisFrame) Quality?.ToggleDebugLowFps();
@@ -148,7 +150,7 @@ namespace ThreeRealms
                 $"anim={hasAnim} animSet={animSet} hasMixamo={hasMix} state={state} clip={clip} animSpd={speed:0.00} " +
                 $"velSpd={velSpd:0.00} sprint={isSprint} stickMag={_stickValue.magnitude:0.00} " +
                 $"velDeg={(float.IsNaN(velDeg) ? "nan" : velDeg.ToString("0.0"))} rootDeg={rootDeg:0.0} visDeg={visDeg:0.0} faceErr={faceErr:0.0} " +
-                $"showFps={ShowFps} fps={smFps:0.0} autoQ={autoQ} tier={tier} scale={rScale:0.00} " +
+                $"showFps={ShowFps} hitAreas={HitAreaDebug.Show} fps={smFps:0.0} autoQ={autoQ} tier={tier} scale={rScale:0.00} " +
                 $"hpFitted={fitted} wm={wmPos} co={coPos}");
         }
 
@@ -268,6 +270,7 @@ namespace ThreeRealms
             public Rect InvertBtn;
             public Rect FpsBtn;
             public Rect AutoQualityBtn;
+            public Rect HitAreaBtn;
             public Rect StatusLabel;
         }
 
@@ -283,6 +286,7 @@ namespace ThreeRealms
                     + rowH + gap               // invert Y
                     + rowH + gap               // show FPS
                     + rowH + gap               // auto quality
+                    + rowH + gap               // show hit areas
                     + 22f * s + pad;           // status line
 
             float top = AnimBtnRect(s).yMax + 8f * s;
@@ -319,6 +323,9 @@ namespace ThreeRealms
             cy += rowH + gap;
 
             L.AutoQualityBtn = new Rect(ix, cy, iw, rowH);
+            cy += rowH + gap;
+
+            L.HitAreaBtn = new Rect(ix, cy, iw, rowH);
             cy += rowH + gap;
 
             L.StatusLabel = new Rect(ix, cy, iw, 22f * s);
@@ -377,6 +384,7 @@ namespace ThreeRealms
 
             bool autoQ = Quality != null && Quality.AutoQuality;
             GUI.Box(L.AutoQualityBtn, autoQ ? "Auto quality: ON" : "Auto quality: OFF", btnStyle);
+            GUI.Box(L.HitAreaBtn, HitAreaDebug.Show ? "Show hit areas: ON" : "Show hit areas: OFF", btnStyle);
 
             string tier = Quality != null ? Quality.Current.ToString() : "Medium";
             float rScale = Quality != null ? Quality.CurrentRenderScale : 1f;
@@ -482,6 +490,10 @@ namespace ThreeRealms
                 else if (layout.AutoQualityBtn.Contains(gui) && Quality != null)
                 {
                     Quality.SetAutoQuality(!Quality.AutoQuality);
+                }
+                else if (layout.HitAreaBtn.Contains(gui))
+                {
+                    HitAreaDebug.Toggle();
                 }
             }
             return true;

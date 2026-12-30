@@ -14,6 +14,8 @@ namespace ThreeRealms
         public float Health = 80f;
         public string Label = "Target";
         public float BodyRadius = 0.45f;
+        [Tooltip("Height of the hurt capsule in meters (feet to top of head).")]
+        public float HurtHeight = 2.1f;
 
         public event Action<CombatTarget, float, int> Hit;
         public event Action<CombatTarget> Died;

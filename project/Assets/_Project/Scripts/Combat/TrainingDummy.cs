@@ -27,6 +27,7 @@ namespace ThreeRealms
             Target.Health = Health;
             Target.Label = "dummy";
             Target.BodyRadius = 0.6f;
+            Target.HurtHeight = 2.6f;
             Target.Hit += OnHit;
         }
 
